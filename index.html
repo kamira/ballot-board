@@ -28,7 +28,7 @@
 <meta name="twitter:image" content="https://kamira.github.io/ballot-board/og.png" />
 
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1420'/%3E%3Crect x='14' y='30' width='36' height='22' rx='3' fill='%23f5c542'/%3E%3Crect x='24' y='12' width='16' height='22' rx='2' fill='%23e8ecf4'/%3E%3Crect x='20' y='28' width='24' height='4' rx='2' fill='%230f1420'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="css/app.css?v=202611281812" />
+<link rel="stylesheet" href="css/app.css?v=202611281820" />
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
 </head>
@@ -81,9 +81,16 @@
   </aside>
 </main>
 
+<footer class="page-footer">
+  <b>預測方式</b>
+  縣市長：各鄉鎮市區依各自開票比例等比例放大後加總，尚未開票的鄉鎮市區以已開部分的預測得票率補上。
+  議員、公投：各選區（縣市）分別以「得票 ÷ 已開投開票所領票數 × 推估總領票數」放大。
+  總領票數在開完票前依已開投開票所比例推估。預測僅供參考，開票結果以中選會公告為準。
+</footer>
+
 <div class="tooltip" id="tooltip"></div>
 
-<script src="js/data.js?v=202611281812"></script>
-<script src="js/app.js?v=202611281812"></script>
+<script src="js/data.js?v=202611281820"></script>
+<script src="js/app.js?v=202611281820"></script>
 </body>
 </html>

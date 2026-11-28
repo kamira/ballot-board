@@ -29,6 +29,9 @@ from pathlib import Path
 BASE = "https://vote.cec.gov.tw/2026-local"
 PAGE = BASE + "/zh-TW/{prefix}/{serial}.html"
 TREE = BASE + "/assets/def/tree-compiled.2026-local.min.json"
+REF_BASE = "https://vote.cec.gov.tw/2026-ref"
+REF_PAGE = REF_BASE + "/zh-TW/{prefix}/{serial}.html"
+REF_TREE = REF_BASE + "/assets/def/tree-compiled.2026-ref.min.json"
 UA = "ballot-board-poller/1.0 (+https://github.com/kamira/ballot-board)"
 
 ROOT = Path(__file__).resolve().parent
@@ -156,6 +159,69 @@ def parse_summary(page: str) -> dict[str, dict]:
     return out
 
 
+NUM = r"([\d,]+)"
+
+
+def parse_referendum(page: str) -> dict:
+    """公投投票結果頁：同意/不同意、有效/無效/投票數、已完成投票所投票權人數、投票權人總數。"""
+    t = text(page)
+    def grab(pattern, n):
+        m = re.search(pattern, t)
+        return [num(x) for x in m.groups()] if m else [0] * n
+    st = re.search(r"已送投票所數/總投票所數:\s*(\d+)\s*/\s*(\d+)", t)
+    yes, no = grab(r"同意票數 不同意票數 " + NUM + " " + NUM, 2)
+    valid, invalid, issued = grab(r"有效票數 無效票數 投票數 " + NUM + " " + NUM + " " + NUM, 3)
+    (electors,) = grab(r"已完成投票所投票權人數 已完成投票所投票率% " + NUM, 1)
+    (total,) = grab(r"投票權人總數 有效同意票數對投票權人總數百分比% " + NUM, 1)
+    upd = re.search(r"資料更新時間:\s*([\d/]+\s+[\d:]+)", t)
+    return {
+        "stationsReported": int(st.group(1)) if st else 0,
+        "stationsTotal": int(st.group(2)) if st else 0,
+        "yes": yes, "no": no, "valid": valid, "invalid": invalid, "issued": issued,
+        "electors": electors, "votersTotal": total,
+        "cecUpdated": upd.group(1) if upd else None,
+    }
+
+
+def referendum_contest(cid: str, title: str, r: dict) -> dict:
+    st_rep, st_tot = r["stationsReported"], r["stationsTotal"]
+    done = st_tot > 0 and st_rep >= st_tot
+    return {
+        "id": cid, "title": title, "seats": 1, "womenQuota": 0,
+        "stationsReported": st_rep, "stationsTotal": st_tot,
+        "electorsReported": r["electors"], "votersTotal": r["votersTotal"],
+        "issuedReported": r["issued"],
+        "issuedTotal": r["issued"] if done else (round(r["issued"] * st_tot / st_rep) if st_rep else 0),
+        "issuedTotalEstimated": not done,
+        "validReported": r["valid"], "invalidReported": r["invalid"],
+        "cecUpdated": r["cecUpdated"],
+        "candidates": [
+            {"no": 1, "name": "同意", "party": "Y", "votes": r["yes"], "elected": False},
+            {"no": 2, "name": "不同意", "party": "N", "votes": r["no"], "elected": False},
+        ],
+    }
+
+
+def load_referendums(fetcher: Fetcher) -> list[dict]:
+    """[{key: 'r22', no: 22, prefix: 'F1', question: '...'}]；沒有公投時回傳空陣列。"""
+    raw = fetcher.get(REF_TREE)
+    if not raw:
+        return []
+    tree = json.loads(raw)
+    cases = []
+    for key in tree["_ROOT"]["next"]:
+        node = tree[key]
+        m = re.search(r"(\d+)", node.get("zh", ""))
+        prefix = node.get("serial", {}).get("prefix")
+        if not m or not prefix:
+            continue
+        qpage = fetcher.get(f"{REF_BASE}/zh-TW/{prefix}/question.html") or ""
+        q = text(qpage)
+        q = q.split("主文", 1)[-1].strip() if "主文" in q else ""
+        cases.append({"key": f"r{m.group(1)}", "no": int(m.group(1)), "prefix": prefix, "question": q})
+    return cases
+
+
 # ---------------------------------------------------------------- 樹狀選單
 def load_structure(fetcher: Fetcher) -> list[dict]:
     tree = json.loads(fetcher.get(TREE))
@@ -231,8 +297,13 @@ def town_results(c: dict, town_pages: dict, summary_rows: dict, cand_nos: list[i
 TOWN_PAGES: dict = {}  # 上一次抓到的鄉鎮市區頁，沒輪到的批次沿用
 
 
-def poll_once(fetcher: Fetcher, counties: list[dict], workers: int, cycle: int = 0) -> dict:
+def poll_once(fetcher: Fetcher, counties: list[dict], workers: int, cycle: int = 0,
+              referendums: list[dict] | None = None) -> dict:
+    referendums = referendums or []
     jobs = {}
+    for r in referendums:
+        for c in counties:
+            jobs[("REF", r["key"], c["code"])] = REF_PAGE.format(prefix=r["prefix"], serial=serial(c["code"]))
     all_towns = [(c["code"], t["code"]) for c in counties for t in c["towns"]]
     for i, (cc, tc) in enumerate(all_towns):
         if cycle == 0 or i % TOWN_BATCHES == cycle % TOWN_BATCHES:
@@ -274,8 +345,16 @@ def poll_once(fetcher: Fetcher, counties: list[dict], workers: int, cycle: int =
             views[f"council:{d['type']}"].setdefault(name, []).append(
                 contest(f"{COUNCIL_PREFIX[d['type']]}-{code}-{d['code']}", title, parse_candidates(page), st.get(label)))
 
+    for r in referendums:
+        view = views.setdefault(f"referendum:{r['key']}", {})
+        for c in counties:
+            page = pages.get(("REF", r["key"], c["code"]))
+            if page:
+                view[c["name"]] = [referendum_contest(f"{r['prefix']}-{c['code']}", f"第{r['no']}案", parse_referendum(page))]
+
     return {
         "schema": 1,
+        "referendums": {r["key"]: {"no": r["no"], "question": r["question"]} for r in referendums},
         "election": "2026-local",
         "source": BASE,
         "fetchedAt": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
@@ -334,6 +413,8 @@ def main():
     OUT_DIR.mkdir(exist_ok=True)
     fetcher = Fetcher()
     counties = load_structure(fetcher)
+    referendums = load_referendums(fetcher)
+    log("公投：", ", ".join(f"第{r['no']}案" for r in referendums) or "無")
     log(f"結構：{len(counties)} 縣市，{sum(len(c['districts']) for c in counties)} 個議員選區，"
         f"{sum(len(c['towns']) for c in counties)} 個鄉鎮市區")
 
@@ -343,7 +424,7 @@ def main():
         t0 = time.time()
         fetcher.stats = {"200": 0, "304": 0, "err": 0}
         try:
-            payload = poll_once(fetcher, counties, args.workers, cycle)
+            payload = poll_once(fetcher, counties, args.workers, cycle, referendums)
             cycle += 1
             out = OUT_DIR / "results.json"
             tmp = out.with_suffix(".tmp")

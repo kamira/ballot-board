@@ -70,7 +70,8 @@ function liveToData(json) {
           ...c,
           town: null,
           // 選舉人數只有已完成投票所的數字，未開完前同樣依投開票所比例推估
-          voters: c.stationsReported >= c.stationsTotal ? c.electorsReported : Math.round(c.electorsReported * scale),
+          // 公投頁面有「投票權人總數」直接用；其他選舉只有已完成投票所的數字，依投開票所比例推估
+          voters: c.votersTotal ?? (c.stationsReported >= c.stationsTotal ? c.electorsReported : Math.round(c.electorsReported * scale)),
           candidates: c.candidates.map(k => ({ ...k })),
           pred: c.towns ? stratifiedPrediction(c) : null,
         };
@@ -123,6 +124,22 @@ const NAV = [
     views: Object.entries(REFERENDUMS).map(([k, r]) => [`referendum:${k}`, `第${r.no}案`, r.question]),
   },
 ];
+
+// 即時模式：公投案次與主文以中選會資料為準，資料到之前選單先停用
+if (SOURCE === "live") {
+  for (const k of Object.keys(REFERENDUMS)) delete REFERENDUMS[k];
+  NAV.find(n => n.group === "referendum").views = [];
+}
+
+/** 用 results.json 的 referendums 設定公投選單 */
+function setLiveReferendums(refs) {
+  if (!refs) return;
+  for (const k of Object.keys(REFERENDUMS)) delete REFERENDUMS[k];
+  Object.assign(REFERENDUMS, refs);
+  NAV.find(n => n.group === "referendum").views =
+    Object.entries(refs).map(([k, r]) => [`referendum:${k}`, `第${r.no}案`, r.question]);
+  if (typeof renderNavMenu === "function") renderNavMenu();
+}
 
 function viewLabel(view) {
   for (const n of NAV) for (const [v, l] of n.views) if (v === view) return n.views.length > 1 ? `${n.label} › ${l}` : l;

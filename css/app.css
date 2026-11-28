@@ -382,3 +382,16 @@ body.selected .detail-inner { opacity: 1; transform: none; }
 
 .flash { animation: flash .8s; }
 @keyframes flash { 0% { color: var(--accent); } 100% { color: inherit; } }
+
+/* ---------- Footer：預測方式 ---------- */
+.page-footer {
+  flex-shrink: 0;
+  padding: 8px 24px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.page-footer b { color: var(--accent); margin-right: 8px; }
+.nav-btn:disabled { opacity: .45; cursor: default; }

@@ -25,9 +25,14 @@ const dot = p => `<span class="dot-inline" style="background:${color(p)}"></span
 /* =========================================================
  * 導覽列
  * ========================================================= */
-function buildNav() {
+function renderNavMenu() {
   $("#nav-menu").innerHTML = NAV.map(n => {
-    if (n.views.length === 1) {
+    if (!n.views.length) {
+      return `<div class="nav-group" data-group="${n.group}">
+        <button class="nav-btn" disabled title="等待中選會資料">${n.label}</button></div>`;
+    }
+    // 公投固定用下拉選單，才看得到案次與主文
+    if (n.views.length === 1 && n.group !== "referendum") {
       return `<div class="nav-group" data-group="${n.group}">
         <button class="nav-btn" data-view="${n.views[0][0]}">${n.label}</button></div>`;
     }
@@ -37,6 +42,11 @@ function buildNav() {
         ${n.views.map(([v, l, desc]) => `<button data-view="${v}">${l}${desc ? `<small>${desc}</small>` : ""}</button>`).join("")}
       </div></div>`;
   }).join("");
+  if (typeof VIEW !== "undefined") updateNav();
+}
+
+function buildNav() {
+  renderNavMenu();
 
   $("#nav").addEventListener("click", e => {
     const openBtn = e.target.closest("[data-open]");
@@ -397,6 +407,12 @@ function shellHTML() {
     </div>
     ${controls}
     <div id="dyn"></div>
+    <div class="api-note">
+      ${SOURCE === "live"
+        ? `資料來源：<a href="https://vote.cec.gov.tw/2026-local/zh-TW/indexP.html" target="_blank" rel="noopener" style="color:inherit">中選會計票資訊查詢網站</a>，由 poller 每 60 秒擷取一次。
+           「全部投開票所總領票數」在開完票前為推估值（依已開投開票所比例外推）。開票結果以中選會公告為準。`
+        : `目前為模擬資料（<code>?source=mock</code>）。`}
+    </div>
     <div class="method">
       ${grp === "mayor" && cs[0].pred
         ? `<b>預測方式（分區等比例放大）</b>　各鄉鎮市區分別放大後加總：已開票的鄉鎮市區以「得票 ÷ 已開領票數 × 該區總領票數」推估；
@@ -404,12 +420,6 @@ function shellHTML() {
            避免先開出的地區左右整個縣市的預測；鄉鎮市區資料約每 4 分鐘更新，開票完成時預測值即等於最終得票。`
         : `<b>預測方式</b>　${grp === "council" ? "各選區分別計算：" : ""}預測得票 ＝ 目前得票 ÷ 已開票投開票所的領票數 × 全部投開票所的總領票數。<br>
            也就是以「得票 / 領票」比例，套用到全部投開票所的領票數；開票完成時預測值即等於最終得票。`}
-    </div>
-    <div class="api-note">
-      ${SOURCE === "live"
-        ? `資料來源：<a href="https://vote.cec.gov.tw/2026-local/zh-TW/indexP.html" target="_blank" rel="noopener" style="color:inherit">中選會計票資訊查詢網站</a>，由 poller 每 60 秒擷取一次。
-           「全部投開票所總領票數」在開完票前為推估值（依已開投開票所比例外推）。開票結果以中選會公告為準。`
-        : `目前為模擬資料（<code>?source=mock</code>）。`}
     </div>`;
 }
 
@@ -424,7 +434,7 @@ function updateDetail() {
     mayor: `應選 1 名 · 選舉人數 ${fmt(a.voters)} 人 · ${a.done === a.n ? "開票完成" : "開票中"}`,
     council: `${a.n} 個選區 · 應選 ${a.seats} 席 · 選舉人數 ${fmt(a.voters)} 人`,
     village: `${a.n} 個村里 · ${new Set(cs.map(c => c.town)).size} 個鄉鎮市區 · 已完成 ${a.done} 個`,
-    referendum: `選舉人數 ${fmt(a.voters)} 人 · ${a.done === a.n ? "開票完成" : "開票中"}`,
+    referendum: `投票權人數 ${fmt(a.voters)} 人 · ${a.done === a.n ? "開票完成" : "開票中"}`,
   };
   $("#d-sub").textContent = subs[grp];
 
@@ -576,7 +586,7 @@ function referendumHTML(c) {
       <div class="votes">${fmt(k.votes)} 票</div>
       <div class="pred">預測 ${tv ? fmt(predVotes(c, k)) : "–"} 票</div>
     </div>`;
-  const scale = nat.voters / 2; // 量尺：0 ~ 選舉人數 50%
+  const scale = nat.voters / 2; // 量尺：0 ~ 投票權人數 50%
   return `
     <div class="yn">${card(y, n)}${card(n, y)}</div>
     <div class="share-bar"><div style="width:${pct(y.votes, tv)}%;background:${color("Y")}"></div><div style="width:${pct(n.votes, tv)}%;background:${color("N")}"></div></div>
@@ -584,13 +594,13 @@ function referendumHTML(c) {
     <div class="national">
       <div class="row"><span>預測同意票</span><span>${fmt(nat.predYes)}</span></div>
       <div class="row"><span>預測不同意票</span><span>${fmt(nat.predNo)}</span></div>
-      <div class="row"><span>通過門檻（選舉人總數 1/4）</span><span>${fmt(nat.threshold)}</span></div>
+      <div class="row"><span>通過門檻（投票權人總數 1/4）</span><span>${fmt(nat.threshold)}</span></div>
       <div class="thresh">
         <div class="fill" style="width:${Math.min(100, pct(nat.predYes, scale))}%"></div>
         <div class="mark" style="left:50%"><span>門檻 25%</span></div>
       </div>
       <div class="verdict ${nat.pass ? "pass" : "fail"}">${nat.predYes || nat.predNo ? (nat.pass ? "預測：通過" : "預測：不通過") : "尚未開票"}</div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px">通過條件：同意票多於不同意票，且同意票達選舉人總數四分之一以上。</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">通過條件：有效同意票多於不同意票，且有效同意票達投票權人總數四分之一以上。</div>
     </div>`;
 }
 
@@ -750,7 +760,13 @@ async function fetchResults() {
         lastRendered = true;
         const t = new Date(json.fetchedAt).toLocaleTimeString("zh-TW", { hour12: false });
         $("#poll-time").textContent = `資料時間 ${t}`;
-        renderAll(first);
+        if (first) {
+          setLiveReferendums(json.referendums);
+          renderAll(true);
+          applyHash(); // hash 指向的公投案次要等資料到了才知道
+        } else {
+          renderAll(false);
+        }
       }
     } else {
       await new Promise(r => setTimeout(r, 400));
@@ -781,7 +797,7 @@ function tickCountdown() {
  *   #/village/桃園市/中壢區           （模擬模式）
  *   #/referendum-r1/高雄市           （模擬模式）
  * ========================================================= */
-const ALL_VIEWS = NAV.flatMap(n => n.views.map(v => v[0]));
+const allViews = () => NAV.flatMap(n => n.views.map(v => v[0]));
 let applyingHash = false;
 
 function hashOfState() {
@@ -806,9 +822,11 @@ function applyHash() {
   });
   const view = (parts[0] ?? "mayor").replace("-", ":");
   const county = parts[1] ? norm(parts[1]) : null;
+  // 公投案次來自中選會資料：資料還沒到時先不動，等第一次載入後再套用（避免被改寫成縣市長）
+  if (SOURCE === "live" && !lastRendered && groupOf(view) === "referendum" && !allViews().includes(view)) return;
   applyingHash = true;
   try {
-    if (ALL_VIEWS.includes(view)) setView(view);
+    if (allViews().includes(view)) setView(view);
     const known = countyFeatures.some(f => f.properties.county === county);
     if (known !== !!selected || (known && county !== selected)) select(known ? county : null);
     if (known && parts[2]) {
@@ -831,6 +849,7 @@ function applyHash() {
 function shareUrl() {
   const cs = selected ? contestsOf(selected) : [];
   const slugs = { mayor: "mayor", "council:regional": "council-regional", "council:plain": "council-plain", "council:mountain": "council-mountain" };
+  if (groupOf(VIEW) === "referendum") slugs[VIEW] = VIEW.replace(":", "-");
   if (SOURCE !== "live" || !cs.length || !slugs[VIEW]) return location.href;
   const base = new URL("s/", location.origin + location.pathname).href;
   const code = cs[0].id.split("-")[1];

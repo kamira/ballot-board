@@ -28,6 +28,7 @@ RESULTS_API = "https://api.github.com/repos/kamira/ballot-board/contents/results
 RESULTS_RAW = "https://raw.githubusercontent.com/kamira/ballot-board/data/results.json"
 
 ELECTION = "115年地方公職人員選舉"  # 哪一屆
+REF_ELECTION = "115年全國性公民投票"
 ELECTION_ALT = "2026 九合一"
 
 # 哪一種投票：{縣市} 後面接的字
@@ -105,14 +106,20 @@ def main():
         shutil.rmtree(out)
     count = 0
     for view, by_county in data["views"].items():
-        if view not in VIEW_LABEL:
+        is_ref = view.startswith("referendum:")
+        if view not in VIEW_LABEL and not is_ref:
             continue
         slug = view.replace(":", "-")
         for county, contests in by_county.items():
             code = contests[0]["id"].split("-")[1]
-            race = f"{county}{VIEW_LABEL[view]}"
-            title = f"{ELECTION}｜{race}"
-            desc = f"{ELECTION_ALT}・{race} 開票結果"
+            if is_ref:
+                race = f"{contests[0]['title']} {county}"
+                title = f"{REF_ELECTION}｜{race}"
+                desc = f"{REF_ELECTION}・{race} 投票結果"
+            else:
+                race = f"{county}{VIEW_LABEL[view]}"
+                title = f"{ELECTION}｜{race}"
+                desc = f"{ELECTION_ALT}・{race} 開票結果"
             url = f"{SITE}s/{slug}/{code}/"
             dest = out / slug / code
             dest.mkdir(parents=True, exist_ok=True)
