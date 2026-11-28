@@ -6,11 +6,11 @@
 （例如「115年地方公職人員選舉｜臺南市長」），瀏覽器開啟時立刻轉到 /#/<view>/<縣市>[/<選區>]。
 內容不含候選人或票數，開票期間不需要更新；results.json 只用來列出有哪些選區。
 
-    python tools/build_share_pages.py            # 從 data 分支讀最新 results.json
-    python tools/build_share_pages.py path.json  # 從本機檔案讀
+由 GitHub Actions 的部署流程（.github/workflows/pages.yml）在每次部署時執行，
+產物直接放進發布的網站，不進版控；本機不需要、也不應該執行後 commit。
 
-由 GitHub Actions（.github/workflows/share-cards.yml）在產生器或預覽圖原稿有改動時自動執行；
-本機要更新也可以直接跑這支程式再 commit。
+    python tools/build_share_pages.py --out _site/s            # 部署流程使用
+    python tools/build_share_pages.py --out /tmp/s path.json   # 本機預覽（不要 commit）
 """
 from __future__ import annotations
 
@@ -26,8 +26,6 @@ SITE = "https://kamira.github.io/ballot-board/"
 BASE_PATH = "/ballot-board/"
 RESULTS_API = "https://api.github.com/repos/kamira/ballot-board/contents/results.json?ref=data"
 RESULTS_RAW = "https://raw.githubusercontent.com/kamira/ballot-board/data/results.json"
-ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "s"
 
 ELECTION = "115年地方公職人員選舉"  # 哪一屆
 ELECTION_ALT = "2026 九合一"
@@ -95,13 +93,16 @@ def target_of(view: str, county: str, district: int | None = None) -> str:
 
 
 def main():
-    if len(sys.argv) > 1:
-        data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    else:
-        data = fetch_results()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("results", nargs="?", help="本機 results.json；省略時從 data 分支讀")
+    ap.add_argument("--out", required=True, help="輸出資料夾（部署時為 _site/s）")
+    args = ap.parse_args()
+    out = Path(args.out).resolve()
+    data = json.loads(Path(args.results).read_text(encoding="utf-8")) if args.results else fetch_results()
 
-    if OUT.exists():
-        shutil.rmtree(OUT)
+    if out.exists():
+        shutil.rmtree(out)
     count = 0
     for view, by_county in data["views"].items():
         if view not in VIEW_LABEL:
@@ -113,7 +114,7 @@ def main():
             title = f"{ELECTION}｜{race}"
             desc = f"{ELECTION_ALT}・{race} 開票結果"
             url = f"{SITE}s/{slug}/{code}/"
-            dest = OUT / slug / code
+            dest = out / slug / code
             dest.mkdir(parents=True, exist_ok=True)
             (dest / "index.html").write_text(page(title=title, desc=desc, url=url, target=target_of(view, county)), encoding="utf-8")
             count += 1
@@ -131,7 +132,7 @@ def main():
                     (ddest / "index.html").write_text(
                         page(title=dtitle, desc=ddesc, url=durl, target=target_of(view, county, i)), encoding="utf-8")
                     count += 1
-    print(f"產生 {count} 個分享頁於 {OUT.relative_to(ROOT)}/")
+    print(f"產生 {count} 個分享頁於 {out}")
 
 
 if __name__ == "__main__":

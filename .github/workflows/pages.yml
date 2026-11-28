@@ -1,0 +1,68 @@
+# 部署 GitHub Pages。每次 push 到 main 時：
+#   1. 產生連結預覽卡片：s/ 底下的分享頁（只寫哪一屆、哪一種投票）與 og.png
+#   2. 把網站檔案與卡片一起發布
+# 卡片只在這裡產生，不進版控；本機只改網站內容與介面。
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r index.html .nojekyll css js _site/
+
+      - name: Build share pages
+        # 卡片失敗不該擋住網站部署
+        continue-on-error: true
+        env:
+          PYTHONUTF8: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/build_share_pages.py --out _site/s
+
+      - name: Install CJK fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+
+      - name: Render og.png
+        continue-on-error: true
+        run: |
+          google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
+            --force-device-scale-factor=1 --window-size=1200,630 --virtual-time-budget=10000 \
+            --screenshot="$PWD/_site/og.png" "file://$PWD/og/card.html"
+          test -s _site/og.png
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
