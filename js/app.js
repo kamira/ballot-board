@@ -1,0 +1,653 @@
+/* =========================================================
+ * Ballot Board — 介面層
+ * ========================================================= */
+"use strict";
+
+const $ = s => document.querySelector(s);
+const norm = s => s.replace(/台/g, "臺");
+
+let DATA = null;
+let TICK = 0;
+let VIEW = "mayor";
+let selected = null;
+// 詳細面板的子狀態
+let councilIdx = 0;
+let villageTown = "";
+let villageQuery = "";
+const expanded = new Set();
+
+const contestsOf = (county, view = VIEW) => (DATA?.[view]?.[county]) ?? [];
+const allContests = (view = VIEW) => Object.values(DATA[view]).flat();
+const color = p => PARTIES[p].color;
+const dot = p => `<span class="dot-inline" style="background:${color(p)}"></span>`;
+
+/* =========================================================
+ * 導覽列
+ * ========================================================= */
+function buildNav() {
+  $("#nav-menu").innerHTML = NAV.map(n => {
+    if (n.views.length === 1) {
+      return `<div class="nav-group" data-group="${n.group}">
+        <button class="nav-btn" data-view="${n.views[0][0]}">${n.label}</button></div>`;
+    }
+    return `<div class="nav-group has-sub" data-group="${n.group}">
+      <button class="nav-btn" data-open="${n.group}">${n.label}<span class="caret">▾</span></button>
+      <div class="submenu">
+        ${n.views.map(([v, l, desc]) => `<button data-view="${v}">${l}${desc ? `<small>${desc}</small>` : ""}</button>`).join("")}
+      </div></div>`;
+  }).join("");
+
+  $("#nav").addEventListener("click", e => {
+    const openBtn = e.target.closest("[data-open]");
+    const viewBtn = e.target.closest("[data-view]");
+    if (openBtn) {
+      const grp = openBtn.parentElement;
+      const willOpen = !grp.classList.contains("open");
+      closeMenus();
+      grp.classList.toggle("open", willOpen);
+      e.stopPropagation();
+    } else if (viewBtn) {
+      closeMenus();
+      setView(viewBtn.dataset.view);
+    }
+  });
+  document.addEventListener("click", e => { if (!e.target.closest(".nav-group")) closeMenus(); });
+
+  const toggle = $("#nav-toggle");
+  const applyCollapsed = c => {
+    document.body.classList.toggle("nav-collapsed", c);
+    toggle.setAttribute("aria-expanded", String(!c));
+    localStorage.setItem("bb-nav-collapsed", c ? "1" : "");
+  };
+  toggle.addEventListener("click", () => { closeMenus(); applyCollapsed(!document.body.classList.contains("nav-collapsed")); });
+  $("#nav-current").addEventListener("click", () => applyCollapsed(false));
+  applyCollapsed(!!localStorage.getItem("bb-nav-collapsed"));
+}
+
+function closeMenus() { document.querySelectorAll(".nav-group.open").forEach(g => g.classList.remove("open")); }
+
+function updateNav() {
+  document.querySelectorAll(".nav-group").forEach(g => g.classList.toggle("active", g.dataset.group === groupOf(VIEW)));
+  document.querySelectorAll(".submenu [data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === VIEW));
+  $("#nav-current").innerHTML = `目前檢視：<b>${viewLabel(VIEW)}</b>${selected ? ` · ${selected}` : ""}`;
+}
+
+function setView(view) {
+  if (view === VIEW) return;
+  VIEW = view;
+  councilIdx = 0; villageTown = ""; villageQuery = ""; expanded.clear();
+  updateNav();
+  updateLegend();
+  renderAll(true);
+  drawTowns();
+}
+
+/* =========================================================
+ * 地圖
+ * ========================================================= */
+const W = 600, H = 820;
+const svg = d3.select("#map").attr("viewBox", `0 0 ${W} ${H}`).attr("preserveAspectRatio", "xMidYMid meet");
+const g = svg.append("g");
+const zoom = d3.zoom().scaleExtent([1, 60]).on("zoom", e => g.attr("transform", e.transform));
+svg.call(zoom).on("dblclick.zoom", null);
+
+let countyFeatures = [];
+let townFeatures = [];
+const pathOf = new Map();
+let townLayer;
+
+const INSETS = {
+  "連江縣": [[24, 40], [134, 150]],
+  "金門縣": [[24, 190], [134, 300]],
+};
+
+async function initMap() {
+  const topo = await d3.json("https://cdn.jsdelivr.net/npm/taiwan-atlas/towns-10t.json");
+  countyFeatures = topojson.feature(topo, topo.objects.counties).features;
+  townFeatures = topojson.feature(topo, topo.objects.towns).features;
+  for (const f of [...countyFeatures, ...townFeatures]) f.properties.county = norm(f.properties.COUNTYNAME);
+  $("#loading").remove();
+
+  const main = countyFeatures.filter(f => !INSETS[f.properties.county]);
+  const mainPath = d3.geoPath(d3.geoMercator().fitExtent([[160, 24], [W - 24, H - 24]], { type: "FeatureCollection", features: main }));
+
+  for (const f of countyFeatures) {
+    const n = f.properties.county;
+    const box = INSETS[n];
+    if (!box) { pathOf.set(n, mainPath); continue; }
+    pathOf.set(n, d3.geoPath(d3.geoMercator().fitExtent(box, f)));
+    g.append("rect").attr("class", "inset-box")
+      .attr("x", box[0][0] - 8).attr("y", box[0][1] - 8)
+      .attr("width", box[1][0] - box[0][0] + 16).attr("height", box[1][1] - box[0][1] + 16).attr("rx", 6);
+    g.append("text").attr("class", "inset-label").attr("x", box[0][0] - 6).attr("y", box[1][1] + 22).text(n);
+  }
+
+  g.selectAll("path.county")
+    .data(countyFeatures, f => f.properties.county)
+    .join("path")
+    .attr("class", "county")
+    .attr("d", f => pathOf.get(f.properties.county)(f))
+    .on("click", (e, f) => { e.stopPropagation(); select(f.properties.county); })
+    .on("mousemove", (e, f) => showTip(e, f.properties.county))
+    .on("mouseleave", hideTip);
+
+  townLayer = g.append("g").attr("class", "towns");
+  svg.on("click", () => selected && select(null));
+
+  const townsByCounty = {};
+  for (const t of [...townFeatures].sort((a, b) => a.properties.TOWNCODE.localeCompare(b.properties.TOWNCODE)))
+    (townsByCounty[t.properties.county] ??= []).push(t.properties.TOWNNAME);
+  DATA = buildAll(countyFeatures.map(f => f.properties.county), townsByCounty);
+}
+
+function drawTowns() {
+  const list = selected ? townFeatures.filter(t => t.properties.county === selected) : [];
+  townLayer.classed("interactive", VIEW === "village");
+  townLayer.selectAll("path")
+    .data(list, d => d.properties.TOWNCODE)
+    .join(enter => enter.append("path").call(p => p.append("title")))
+    .attr("d", d => pathOf.get(selected)(d))
+    .classed("on", d => VIEW === "village" && d.properties.TOWNNAME === villageTown)
+    .on("click", (e, d) => {
+      e.stopPropagation();
+      if (VIEW !== "village") return;
+      villageTown = villageTown === d.properties.TOWNNAME ? "" : d.properties.TOWNNAME;
+      renderDetail(true);
+      drawTowns();
+    })
+    .select("title").text(d => d.properties.TOWNNAME);
+}
+
+function countyFill(name) {
+  const cs = contestsOf(name);
+  if (!cs.length) return "var(--none)";
+  const a = aggregate(cs);
+  if (!a.valid) return "var(--empty)";
+  const p = a.stRep / a.stTot;
+  let base;
+  switch (groupOf(VIEW)) {
+    case "mayor": base = color(leaderOf(cs[0]).party); break;
+    case "council": {
+      const seats = Object.entries(seatsByParty(cs)).sort((x, y) => y[1] - x[1]);
+      base = seats.length ? color(seats[0][0]) : "#9aa3b5";
+      break;
+    }
+    case "village": base = "#f5c542"; break;
+    case "referendum": {
+      const [y, n] = cs[0].candidates;
+      const share = y.votes / (y.votes + n.votes);
+      base = d3.interpolateRgb(color("N"), color("Y"))(Math.max(0, Math.min(1, (share - 0.3) / 0.4)));
+      break;
+    }
+  }
+  const c = d3.color(base);
+  c.opacity = 0.25 + 0.75 * p;
+  return c.formatRgb();
+}
+
+function updateLegend() {
+  const grp = groupOf(VIEW);
+  const grad = $("#legend-grad");
+  if (grp === "referendum") {
+    $("#legend-l").textContent = "不同意多";
+    $("#legend-r").textContent = "同意多";
+    grad.style.background = `linear-gradient(90deg, ${color("N")}, ${color("Y")})`;
+  } else {
+    $("#legend-l").textContent = "開票 0%";
+    $("#legend-r").textContent = "100%";
+    const base = grp === "village" ? "245,197,66" : "59,111,216";
+    grad.style.background = `linear-gradient(90deg, rgba(${base},.25), rgba(${base},1))`;
+  }
+}
+
+function zoomToCounty(name) {
+  const f = countyFeatures.find(f => f.properties.county === name);
+  const [[x0, y0], [x1, y1]] = pathOf.get(name).bounds(f);
+  const s = Math.min(14, 0.82 / Math.max((x1 - x0) / W, (y1 - y0) / H));
+  const t = d3.zoomIdentity.translate(W / 2, H / 2).scale(s).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+  svg.transition().duration(850).ease(d3.easeCubicInOut).call(zoom.transform, t);
+}
+const resetZoom = () => svg.transition().duration(850).ease(d3.easeCubicInOut).call(zoom.transform, d3.zoomIdentity);
+
+/* =========================================================
+ * Tooltip
+ * ========================================================= */
+const tip = $("#tooltip");
+function showTip(e, name) {
+  const cs = contestsOf(name);
+  const row = (k, v) => `<div class="row"><span>${k}</span><span>${v}</span></div>`;
+  let body;
+  if (!cs.length) {
+    body = row("本縣市", "無此類選舉");
+  } else {
+    const a = aggregate(cs);
+    body = row("開票進度", `${pct(a.stRep, a.stTot).toFixed(1)}%`);
+    switch (groupOf(VIEW)) {
+      case "mayor": {
+        const l = leaderOf(cs[0]);
+        body += row("領先", l ? `${dot(l.party)}${l.name} ${pct(l.votes, validVotes(cs[0])).toFixed(1)}%` : "尚未開票");
+        break;
+      }
+      case "council": {
+        const s = Object.entries(seatsByParty(cs)).sort((x, y) => y[1] - x[1]);
+        body += row("選區 / 應選", `${cs.length} 區 / ${a.seats} 席`);
+        body += row("預測席次", s.length ? s.map(([p, n]) => `${dot(p)}${n}`).join(" ") : "–");
+        break;
+      }
+      case "village":
+        body += row("村里", `${a.done} / ${a.n} 完成`);
+        break;
+      case "referendum": {
+        const [y, n] = cs[0].candidates;
+        body += row("同意", `${pct(y.votes, y.votes + n.votes).toFixed(1)}%`);
+        body += row("不同意", `${pct(n.votes, y.votes + n.votes).toFixed(1)}%`);
+        break;
+      }
+    }
+  }
+  tip.innerHTML = `<b>${name}</b>${body}`;
+  tip.style.left = e.clientX + 14 + "px";
+  tip.style.top = e.clientY + 14 + "px";
+  tip.classList.add("show");
+}
+const hideTip = () => tip.classList.remove("show");
+
+/* =========================================================
+ * 選取
+ * ========================================================= */
+function select(name) {
+  selected = name;
+  councilIdx = 0; villageTown = ""; villageQuery = ""; expanded.clear();
+  document.body.classList.toggle("selected", !!name);
+  g.selectAll("path.county").classed("active", f => f.properties.county === name);
+  hideTip();
+  updateNav();
+  drawTowns();
+  if (name) { renderDetail(true); zoomToCounty(name); } else resetZoom();
+}
+
+/* =========================================================
+ * 詳細面板
+ * ========================================================= */
+const RING_R = 44, RING_C = 2 * Math.PI * RING_R;
+
+function renderDetail(rebuild = false) {
+  if (!selected) return;
+  const el = $("#detail");
+  if (rebuild) el.innerHTML = shellHTML();
+  updateDetail();
+}
+
+function shellHTML() {
+  const cs = contestsOf(selected);
+  const grp = groupOf(VIEW);
+  const titles = {
+    mayor: `${selected}長`,
+    council: `${selected}議員`,
+    village: `${selected} 村里長`,
+    referendum: `${selected} · 公投`,
+  };
+  const head = `
+    <div class="detail-head">
+      <div>
+        <div class="crumb">${viewLabel(VIEW)}</div>
+        <h2>${titles[grp]}</h2>
+        <div class="sub" id="d-sub"></div>
+      </div>
+      <button class="close-btn" data-act="close">← 返回全國（Esc）</button>
+    </div>`;
+  if (!cs.length) return head + `<div class="empty-note">${selected}本次沒有「${viewLabel(VIEW)}」選舉</div>`;
+
+  let controls = "";
+  if (grp === "council" && cs.length > 1) {
+    controls = `<div class="tabs">${cs.map((c, i) =>
+      `<button class="tab ${i === councilIdx ? "on" : ""}" data-district="${i}">${c.title}<small>${c.seats} 席</small></button>`).join("")}</div>`;
+  } else if (grp === "village") {
+    const towns = [...new Set(cs.map(c => c.town))];
+    controls = `<div class="chips">
+        <button class="chip ${villageTown ? "" : "on"}" data-town="">全部 ${towns.length} 區</button>
+        ${towns.map(t => `<button class="chip ${t === villageTown ? "on" : ""}" data-town="${t}">${t}</button>`).join("")}
+      </div>
+      <input class="search" id="v-search" placeholder="搜尋村里或候選人…" value="${villageQuery}" />`;
+  } else if (grp === "referendum") {
+    const ref = REFERENDUMS[VIEW.split(":")[1]];
+    controls = `<div class="question"><b>第 ${ref.no} 案</b>　${ref.question}</div>`;
+  }
+
+  return head + `
+    <div class="progress-card">
+      <div class="big-ring">
+        <svg viewBox="0 0 104 104">
+          <circle class="track" cx="52" cy="52" r="${RING_R}"></circle>
+          <circle class="prog" id="d-ring" cx="52" cy="52" r="${RING_R}" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}"></circle>
+        </svg>
+        <div class="pct"><span id="d-pct">0%</span><small>總開票比例</small></div>
+      </div>
+      <div class="stat-grid">
+        <div><div class="k">投開票所</div><div class="v" id="d-st"></div></div>
+        <div><div class="k">已開出有效票</div><div class="v" id="d-valid"></div></div>
+        <div><div class="k">領票數（已開票所 / 全部）</div><div class="v" id="d-issued"></div></div>
+        <div><div class="k">預測投票率</div><div class="v" id="d-turnout"></div></div>
+      </div>
+    </div>
+    ${controls}
+    <div id="dyn"></div>
+    <div class="method">
+      <b>預測方式</b>　預測得票 ＝ 目前得票 ÷ 已開票投開票所的領票數 × 全部投開票所的總領票數。<br>
+      也就是以「得票 / 領票」比例，套用到全部投開票所的領票數；開票完成時預測值即等於最終得票。
+    </div>
+    <div class="api-note">
+      資料來源（規劃）：中央選舉委員會開票 API，每 ${POLL_INTERVAL} 秒輪詢一次。
+      本頁為 mockup：<code>simulateAll()</code> 模擬 API 回應，之後替換為 <code>fetchCecResults()</code> adapter。
+    </div>`;
+}
+
+function updateDetail() {
+  const cs = contestsOf(selected);
+  if (!cs.length) return;
+  const grp = groupOf(VIEW);
+  const a = aggregate(cs);
+  const p = a.stRep / a.stTot;
+
+  const subs = {
+    mayor: `應選 1 名 · 選舉人數 ${fmt(a.voters)} 人 · ${a.done === a.n ? "開票完成" : "開票中"}`,
+    council: `${a.n} 個選區 · 應選 ${a.seats} 席 · 選舉人數 ${fmt(a.voters)} 人`,
+    village: `${a.n} 個村里 · ${new Set(cs.map(c => c.town)).size} 個鄉鎮市區 · 已完成 ${a.done} 個`,
+    referendum: `選舉人數 ${fmt(a.voters)} 人 · ${a.done === a.n ? "開票完成" : "開票中"}`,
+  };
+  $("#d-sub").textContent = subs[grp];
+
+  const ring = $("#d-ring");
+  void ring.getBoundingClientRect(); // 讓初次顯示也有動畫
+  ring.style.strokeDashoffset = RING_C * (1 - p);
+  $("#d-pct").textContent = `${(p * 100).toFixed(1)}%`;
+  $("#d-st").textContent = `${fmt(a.stRep)} / ${fmt(a.stTot)}`;
+  $("#d-valid").textContent = fmt(a.valid);
+  $("#d-issued").innerHTML = `${fmt(a.issRep)} <small>/ ${fmt(a.issTot)}</small>`;
+  $("#d-turnout").textContent = `${pct(a.issTot, a.voters).toFixed(1)}%`;
+
+  const dyn = $("#dyn");
+  if (grp === "mayor") dyn.innerHTML = mayorHTML(cs[0]);
+  else if (grp === "council") dyn.innerHTML = councilHTML(cs);
+  else if (grp === "village") dyn.innerHTML = villageHTML(cs);
+  else dyn.innerHTML = referendumHTML(cs[0]);
+}
+
+/* ---------- 候選人卡片 ---------- */
+function candCard(c, k, i, { compact = false } = {}) {
+  const tv = validVotes(c);
+  const done = isDone(c);
+  const elected = electedOf(c).includes(k);
+  const share = pct(k.votes, tv);
+  const pv = predVotes(c, k);
+  const tag = !tv ? "" : done
+    ? (elected ? `<span class="tag win">當選</span>` : "")
+    : (elected ? `<span class="tag pred">預測當選</span>` : "");
+  return `
+    <div class="cand ${compact ? "compact" : ""} ${i === 0 && tv ? "leading" : ""} ${done && !elected ? "out" : ""}">
+      <div class="avatar" style="background:${color(k.party)}"><span class="no">${k.no}</span>${k.name[0]}</div>
+      <div>
+        <div class="name">${k.name} ${tag}</div>
+        <div class="party">${k.no} 號 · ${PARTIES[k.party].name}</div>
+        <div class="bar"><div style="width:${share}%;background:${color(k.party)}"></div></div>
+      </div>
+      <div class="nums">
+        <div class="pct">${share.toFixed(2)}%</div>
+        <div class="votes">${fmt(k.votes)} 票</div>
+        <div class="pred">預測 ${tv ? fmt(pv) : "–"} 票 <small>· 得票/領票 ${pct(k.votes, c.issuedReported).toFixed(1)}%</small></div>
+      </div>
+      ${done && elected && !compact ? `<div class="stamp">當選</div>` : ""}
+    </div>`;
+}
+
+function shareBar(c) {
+  const tv = validVotes(c);
+  return `<div class="share-bar">${ranked(c).map(k =>
+    `<div style="width:${pct(k.votes, tv)}%;background:${color(k.party)}" title="${k.name}"></div>`).join("")}</div>`;
+}
+
+/* ---------- 縣市長 ---------- */
+function mayorHTML(c) {
+  const list = ranked(c);
+  const gap = list.length > 1 ? list[0].votes - list[1].votes : 0;
+  return shareBar(c) + `
+    <div class="section-title">候選人得票
+      <span class="right">${validVotes(c) ? `領先差距 ${fmt(gap)} 票 · 預測差距 ${fmt(predVotes(c, list[0]) - predVotes(c, list[1] ?? list[0]))} 票` : ""}</span>
+    </div>` + list.map((k, i) => candCard(c, k, i)).join("");
+}
+
+/* ---------- 縣市議員 ---------- */
+function councilHTML(cs) {
+  const seats = Object.entries(seatsByParty(cs)).sort((x, y) => y[1] - x[1]);
+  const a = aggregate(cs);
+  const c = cs[Math.min(councilIdx, cs.length - 1)];
+  const list = ranked(c);
+  const p = progressOf(c);
+  return `
+    <div class="section-title">本縣市預測席次<span class="right">應選 ${a.seats} 席</span></div>
+    <div class="seat-chips">
+      ${seats.length ? seats.map(([pt, n]) => `<span class="seat-chip"><span class="dot" style="background:${color(pt)}"></span>${PARTIES[pt].name} <b>${n}</b></span>`).join("")
+        : `<span class="seat-chip">尚未開票</span>`}
+    </div>
+    <div class="district-head">
+      <b>${c.title}</b> 應選 ${c.seats} 席 · ${c.candidates.length} 人參選 · 投開票所 ${c.stationsReported}/${c.stationsTotal}
+      <div class="mini"><div style="width:${p * 100}%"></div></div> ${(p * 100).toFixed(0)}%
+    </div>
+    ${list.map((k, i) => candCard(c, k, i, { compact: true }) +
+      (i === c.seats - 1 && i < list.length - 1 ? `<div class="cutline">當選線</div>` : "")).join("")}`;
+}
+
+/* ---------- 村里長 ---------- */
+function villageHTML(cs) {
+  const q = villageQuery.trim();
+  const rows = cs.filter(c =>
+    (!villageTown || c.town === villageTown) &&
+    (!q || c.title.includes(q) || c.town.includes(q) || c.candidates.some(k => k.name.includes(q))));
+  const unopposed = rows.filter(isUnopposed).length;
+  const done = rows.filter(isDone).length;
+
+  const body = rows.map(c => {
+    const tv = validVotes(c);
+    const l = leaderOf(c);
+    const p = progressOf(c);
+    const done = isDone(c);
+    const elected = electedOf(c);
+    let status;
+    if (!c.stationsReported) status = `<span class="tag muted">未開票</span>`;
+    else if (done) status = elected.length ? `<span class="tag win">當選</span>` : `<span class="tag muted">未達門檻</span>`;
+    else status = elected.length ? `<span class="tag pred">預測當選</span>` : `<span class="tag muted">開票中</span>`;
+    const open = expanded.has(c.id);
+    let html = `
+      <tr class="vrow ${open ? "open" : ""}" data-row="${c.id}">
+        <td><b>${c.title}</b><small>${c.town}${isUnopposed(c) ? " · 同額競選" : ` · ${c.candidates.length} 人參選`}</small></td>
+        <td>${c.stationsReported}/${c.stationsTotal} 所<div class="mini"><div style="width:${p * 100}%"></div></div></td>
+        <td>${l ? `${dot(l.party)}${l.name}` : "–"}</td>
+        <td class="num">${l ? pct(l.votes, tv).toFixed(1) + "%" : "–"}</td>
+        <td class="num">${l ? fmt(predVotes(c, l)) : "–"}</td>
+        <td>${status}</td>
+      </tr>`;
+    if (open) {
+      html += `<tr class="vexp"><td colspan="6"><div class="vcands">
+        ${ranked(c).map(k => `
+          <span>${dot(k.party)}${k.no} 號 ${k.name}</span>
+          <div class="bar"><div style="width:${pct(k.votes, tv)}%;background:${color(k.party)}"></div></div>
+          <span>${fmt(k.votes)} 票（${pct(k.votes, tv).toFixed(1)}%）</span>
+          <span class="p">預測 ${tv ? fmt(predVotes(c, k)) : "–"}</span>`).join("")}
+        ${isUnopposed(c) ? `<span style="grid-column:1/-1;color:var(--muted);font-size:12px">同額競選門檻：得票須達選舉人數 20%（${fmt(c.voters * 0.2)} 票）</span>` : ""}
+      </div></td></tr>`;
+    }
+    return html;
+  }).join("");
+
+  return `
+    <div class="section-title">村里長開票<span class="right">顯示 ${rows.length} 個 · 已完成 ${done} · 同額競選 ${unopposed}</span></div>
+    <table class="vtable">
+      <thead><tr><th>村里</th><th>開票</th><th>領先</th><th class="num">得票率</th><th class="num">預測得票</th><th>狀態</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="6" style="text-align:center;color:var(--muted)">沒有符合的村里</td></tr>`}</tbody>
+    </table>`;
+}
+
+/* ---------- 公投 ---------- */
+function referendumHTML(c) {
+  const [y, n] = c.candidates;
+  const tv = y.votes + n.votes;
+  const nat = referendumNational(DATA[VIEW]);
+  const card = (k, other) => `
+    <div class="yn-card ${tv && k.votes > other.votes ? "lead" : ""}">
+      <div class="lbl">${dot(k.party)}${k.name}</div>
+      <div class="big" style="color:${color(k.party)}">${pct(k.votes, tv).toFixed(2)}%</div>
+      <div class="votes">${fmt(k.votes)} 票</div>
+      <div class="pred">預測 ${tv ? fmt(predVotes(c, k)) : "–"} 票</div>
+    </div>`;
+  const scale = nat.voters / 2; // 量尺：0 ~ 選舉人數 50%
+  return `
+    <div class="yn">${card(y, n)}${card(n, y)}</div>
+    <div class="share-bar"><div style="width:${pct(y.votes, tv)}%;background:${color("Y")}"></div><div style="width:${pct(n.votes, tv)}%;background:${color("N")}"></div></div>
+    <div class="section-title">全國結果（預測）</div>
+    <div class="national">
+      <div class="row"><span>預測同意票</span><span>${fmt(nat.predYes)}</span></div>
+      <div class="row"><span>預測不同意票</span><span>${fmt(nat.predNo)}</span></div>
+      <div class="row"><span>通過門檻（選舉人總數 1/4）</span><span>${fmt(nat.threshold)}</span></div>
+      <div class="thresh">
+        <div class="fill" style="width:${Math.min(100, pct(nat.predYes, scale))}%"></div>
+        <div class="mark" style="left:50%"><span>門檻 25%</span></div>
+      </div>
+      <div class="verdict ${nat.pass ? "pass" : "fail"}">${nat.predYes || nat.predNo ? (nat.pass ? "預測：通過" : "預測：不通過") : "尚未開票"}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">通過條件：同意票多於不同意票，且同意票達選舉人總數四分之一以上。</div>
+    </div>`;
+}
+
+/* 詳細面板事件（委派） */
+$("#detail").addEventListener("click", e => {
+  const t = e.target;
+  if (t.closest("[data-act=close]")) return select(null);
+  const d = t.closest("[data-district]");
+  if (d) { councilIdx = +d.dataset.district; return renderDetail(true); }
+  const town = t.closest("[data-town]");
+  if (town) { villageTown = town.dataset.town; drawTowns(); return renderDetail(true); }
+  const row = t.closest("[data-row]");
+  if (row) {
+    const id = row.dataset.row;
+    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+    updateDetail();
+  }
+});
+$("#detail").addEventListener("input", e => {
+  if (e.target.id === "v-search") { villageQuery = e.target.value; updateDetail(); }
+});
+
+/* =========================================================
+ * 全國摘要 / Header
+ * ========================================================= */
+function overviewHTML() {
+  const grp = groupOf(VIEW);
+  const counties = Object.keys(DATA[VIEW]);
+  const partyRows = (counts, suffix = "") => Object.entries(counts)
+    .map(([k, n]) => `<div class="party-row"><span class="dot" style="background:${color(k)}"></span>${PARTIES[k].name}<span class="n">${n}${suffix}</span></div>`).join("");
+  const hint = `<div class="hint">點選縣市查看開票細節。<br>可滾輪縮放、拖曳地圖。</div>`;
+
+  if (grp === "mayor") {
+    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, 0]));
+    let none = 0;
+    for (const n of counties) { const l = leaderOf(contestsOf(n)[0]); l ? counts[l.party]++ : none++; }
+    return `<h3>領先縣市數</h3>${partyRows(counts)}
+      <div class="party-row"><span class="dot" style="background:var(--empty)"></span>尚未開票<span class="n">${none}</span></div>
+      <div class="hint">顏色＝領先政黨，深淺＝開票進度。<br>點選縣市查看候選人與預測得票。</div>`;
+  }
+  if (grp === "council") {
+    const list = allContests();
+    const seats = seatsByParty(list);
+    const a = aggregate(list);
+    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, seats[p] || 0]));
+    const held = counties.filter(n => contestsOf(n).length).length;
+    return `<h3>預測總席次 <small style="color:var(--muted);font-weight:400">應選 ${a.seats} 席</small></h3>
+      ${partyRows(counts, "<small>席</small>")}
+      <div class="party-row" style="color:var(--muted)">已完成選區<span class="n">${a.done} / ${a.n}</span></div>
+      <div class="party-row" style="color:var(--muted)">辦理縣市<span class="n">${held} / ${counties.length}</span></div>
+      <div class="hint">顏色＝預測席次最多的政黨。<br>點選縣市查看各選區與當選線。</div>`;
+  }
+  if (grp === "village") {
+    const list = allContests();
+    const a = aggregate(list);
+    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, 0]));
+    for (const c of list) { const l = leaderOf(c); if (l) counts[l.party]++; }
+    return `<h3>村里長開票</h3>
+      <div class="party-row">已完成村里<span class="n">${fmt(a.done)} / ${fmt(a.n)}</span></div>
+      <div class="meter"><div style="width:${pct(a.done, a.n)}%"></div></div>
+      <div class="party-row" style="color:var(--muted)">同額競選<span class="n">${fmt(list.filter(isUnopposed).length)}</span></div>
+      <h3 style="margin-top:12px">領先者政黨</h3>${partyRows(counts)}
+      <div class="hint">深淺＝開票進度。<br>點選縣市後可再點鄉鎮市區篩選村里。</div>`;
+  }
+  const ref = REFERENDUMS[VIEW.split(":")[1]];
+  const nat = referendumNational(DATA[VIEW]);
+  const tv = nat.yes + nat.no;
+  return `<h3>公投第 ${ref.no} 案</h3><div class="q">${ref.question}</div>
+    <div class="party-row"><span class="dot" style="background:${color("Y")}"></span>同意<span class="n">${pct(nat.yes, tv).toFixed(1)}%</span></div>
+    <div class="party-row"><span class="dot" style="background:${color("N")}"></span>不同意<span class="n">${pct(nat.no, tv).toFixed(1)}%</span></div>
+    <div class="party-row" style="color:var(--muted)">預測同意 / 門檻<span class="n">${pct(nat.predYes, nat.threshold).toFixed(0)}%</span></div>
+    <div class="meter"><div style="width:${Math.min(100, pct(nat.predYes, nat.threshold))}%;background:${color("Y")}"></div></div>
+    <div class="verdict ${nat.pass ? "pass" : "fail"}" style="font-size:15px;margin-top:8px">${tv ? (nat.pass ? "預測：通過" : "預測：不通過") : "尚未開票"}</div>
+    ${hint}`;
+}
+
+function renderAll(rebuildDetail = false) {
+  const a = aggregate(allContests());
+  setText("h-stations", `${fmt(a.stRep)} / ${fmt(a.stTot)}`);
+  setText("h-progress", `${pct(a.stRep, a.stTot).toFixed(1)}%`);
+  setText("h-votes", fmt(a.valid));
+  setText("h-turnout", `${pct(a.issTot, a.voters).toFixed(1)}%`);
+  $("#overview").innerHTML = overviewHTML();
+  g.selectAll("path.county").style("fill", f => countyFill(f.properties.county));
+  renderDetail(rebuildDetail);
+}
+
+function setText(id, txt) {
+  const el = document.getElementById(id);
+  if (el.textContent === txt) return;
+  el.textContent = txt;
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+
+/* =========================================================
+ * 輪詢迴圈（模擬中選會 API）
+ * ========================================================= */
+const pollProg = $("#poll-prog");
+const POLL_C = 2 * Math.PI * 10;
+pollProg.style.strokeDasharray = POLL_C;
+let countdown = POLL_INTERVAL;
+
+async function fetchResults() {
+  $("#poll").classList.add("fetching");
+  $("#poll-text").textContent = "向中選會 API 查詢中…";
+  await new Promise(r => setTimeout(r, 400)); // 模擬網路延遲
+  simulateAll(DATA, TICK++);
+  $("#poll").classList.remove("fetching");
+  $("#poll-time").textContent = "最後更新 " + new Date().toLocaleTimeString("zh-TW", { hour12: false });
+  renderAll();
+}
+
+function tickCountdown() {
+  countdown--;
+  if (countdown <= 0) { countdown = POLL_INTERVAL; fetchResults(); }
+  $("#poll-text").textContent = `${countdown} 秒後更新`;
+  pollProg.style.strokeDashoffset = POLL_C * (countdown / POLL_INTERVAL);
+}
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (document.querySelector(".nav-group.open")) closeMenus();
+  else if (selected) select(null);
+});
+
+buildNav();
+updateNav();
+updateLegend();
+initMap().then(() => {
+  renderAll();
+  fetchResults();
+  setInterval(tickCountdown, 1000);
+}).catch(err => {
+  const l = $("#loading");
+  if (l) l.textContent = "地圖載入失敗：" + err.message;
+  console.error(err);
+});
