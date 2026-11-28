@@ -17,8 +17,9 @@ let villageQuery = "";
 const expanded = new Set();
 
 const contestsOf = (county, view = VIEW) => (DATA?.[view]?.[county]) ?? [];
-const allContests = (view = VIEW) => Object.values(DATA[view]).flat();
-const color = p => PARTIES[p].color;
+const allContests = (view = VIEW) => Object.values(DATA?.[view] ?? {}).flat();
+const color = p => partyInfo(p).color;
+const pname = p => partyInfo(p).name;
 const dot = p => `<span class="dot-inline" style="background:${color(p)}"></span>`;
 
 /* =========================================================
@@ -137,7 +138,7 @@ async function initMap() {
   const townsByCounty = {};
   for (const t of [...townFeatures].sort((a, b) => a.properties.TOWNCODE.localeCompare(b.properties.TOWNCODE)))
     (townsByCounty[t.properties.county] ??= []).push(t.properties.TOWNNAME);
-  DATA = buildAll(countyFeatures.map(f => f.properties.county), townsByCounty);
+  DATA = SOURCE === "mock" ? buildAll(countyFeatures.map(f => f.properties.county), townsByCounty) : {};
 }
 
 function drawTowns() {
@@ -296,7 +297,10 @@ function shellHTML() {
       </div>
       <button class="close-btn" data-act="close">← 返回全國（Esc）</button>
     </div>`;
-  if (!cs.length) return head + `<div class="empty-note">${selected}本次沒有「${viewLabel(VIEW)}」選舉</div>`;
+  if (!cs.length) {
+    const live = SOURCE === "live" && !allContests().length;
+    return head + `<div class="empty-note">${live ? `「${viewLabel(VIEW)}」尚未串接中選會即時資料` : `${selected}本次沒有「${viewLabel(VIEW)}」選舉`}</div>`;
+  }
 
   let controls = "";
   if (grp === "council" && cs.length > 1) {
@@ -337,8 +341,10 @@ function shellHTML() {
       也就是以「得票 / 領票」比例，套用到全部投開票所的領票數；開票完成時預測值即等於最終得票。
     </div>
     <div class="api-note">
-      資料來源（規劃）：中央選舉委員會開票 API，每 ${POLL_INTERVAL} 秒輪詢一次。
-      本頁為 mockup：<code>simulateAll()</code> 模擬 API 回應，之後替換為 <code>fetchCecResults()</code> adapter。
+      ${SOURCE === "live"
+        ? `資料來源：<a href="https://vote.cec.gov.tw/2026-local/zh-TW/indexP.html" target="_blank" rel="noopener" style="color:inherit">中選會計票資訊查詢網站</a>，由 poller 每 60 秒擷取一次。
+           「全部投開票所總領票數」在開完票前為推估值（依已開投開票所比例外推）。開票結果以中選會公告為準。`
+        : `目前為模擬資料（<code>?source=mock</code>）。`}
     </div>`;
 }
 
@@ -388,7 +394,7 @@ function candCard(c, k, i, { compact = false } = {}) {
       <div class="avatar" style="background:${color(k.party)}"><span class="no">${k.no}</span>${k.name[0]}</div>
       <div>
         <div class="name">${k.name} ${tag}</div>
-        <div class="party">${k.no} 號 · ${PARTIES[k.party].name}</div>
+        <div class="party">${k.no} 號 · ${pname(k.party)}</div>
         <div class="bar"><div style="width:${share}%;background:${color(k.party)}"></div></div>
       </div>
       <div class="nums">
@@ -426,7 +432,7 @@ function councilHTML(cs) {
   return `
     <div class="section-title">本縣市預測席次<span class="right">應選 ${a.seats} 席</span></div>
     <div class="seat-chips">
-      ${seats.length ? seats.map(([pt, n]) => `<span class="seat-chip"><span class="dot" style="background:${color(pt)}"></span>${PARTIES[pt].name} <b>${n}</b></span>`).join("")
+      ${seats.length ? seats.map(([pt, n]) => `<span class="seat-chip"><span class="dot" style="background:${color(pt)}"></span>${pname(pt)} <b>${n}</b></span>`).join("")
         : `<span class="seat-chip">尚未開票</span>`}
     </div>
     <div class="district-head">
@@ -541,15 +547,23 @@ $("#detail").addEventListener("input", e => {
  * ========================================================= */
 function overviewHTML() {
   const grp = groupOf(VIEW);
-  const counties = Object.keys(DATA[VIEW]);
+  const counties = Object.keys(DATA[VIEW] ?? {});
+  if (!allContests().length) {
+    return `<h3>${viewLabel(VIEW)}</h3><div class="q">${SOURCE === "live"
+      ? "此類別目前尚未串接中選會即時資料。<br>已串接：縣市長、縣市議員（區域／平地原住民／山地原住民）。"
+      : "沒有資料"}</div>`;
+  }
+  // 依數量排序；只列出有數字的政黨（模擬模式固定列出四黨）
   const partyRows = (counts, suffix = "") => Object.entries(counts)
-    .map(([k, n]) => `<div class="party-row"><span class="dot" style="background:${color(k)}"></span>${PARTIES[k].name}<span class="n">${n}${suffix}</span></div>`).join("");
+    .filter(([, n]) => n > 0 || SOURCE === "mock")
+    .sort((x, y) => y[1] - x[1])
+    .map(([k, n]) => `<div class="party-row"><span class="dot" style="background:${color(k)}"></span>${pname(k)}<span class="n">${n}${suffix}</span></div>`).join("");
   const hint = `<div class="hint">點選縣市查看開票細節。<br>可滾輪縮放、拖曳地圖。</div>`;
 
   if (grp === "mayor") {
-    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, 0]));
+    const counts = baseCounts();
     let none = 0;
-    for (const n of counties) { const l = leaderOf(contestsOf(n)[0]); l ? counts[l.party]++ : none++; }
+    for (const n of counties) { const l = leaderOf(contestsOf(n)[0]); l ? counts[l.party] = (counts[l.party] || 0) + 1 : none++; }
     return `<h3>領先縣市數</h3>${partyRows(counts)}
       <div class="party-row"><span class="dot" style="background:var(--empty)"></span>尚未開票<span class="n">${none}</span></div>
       <div class="hint">顏色＝領先政黨，深淺＝開票進度。<br>點選縣市查看候選人與預測得票。</div>`;
@@ -558,7 +572,7 @@ function overviewHTML() {
     const list = allContests();
     const seats = seatsByParty(list);
     const a = aggregate(list);
-    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, seats[p] || 0]));
+    const counts = { ...baseCounts(), ...seats };
     const held = counties.filter(n => contestsOf(n).length).length;
     return `<h3>預測總席次 <small style="color:var(--muted);font-weight:400">應選 ${a.seats} 席</small></h3>
       ${partyRows(counts, "<small>席</small>")}
@@ -569,8 +583,8 @@ function overviewHTML() {
   if (grp === "village") {
     const list = allContests();
     const a = aggregate(list);
-    const counts = Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, 0]));
-    for (const c of list) { const l = leaderOf(c); if (l) counts[l.party]++; }
+    const counts = baseCounts();
+    for (const c of list) { const l = leaderOf(c); if (l) counts[l.party] = (counts[l.party] || 0) + 1; }
     return `<h3>村里長開票</h3>
       <div class="party-row">已完成村里<span class="n">${fmt(a.done)} / ${fmt(a.n)}</span></div>
       <div class="meter"><div style="width:${pct(a.done, a.n)}%"></div></div>
@@ -589,6 +603,8 @@ function overviewHTML() {
     <div class="verdict ${nat.pass ? "pass" : "fail"}" style="font-size:15px;margin-top:8px">${tv ? (nat.pass ? "預測：通過" : "預測：不通過") : "尚未開票"}</div>
     ${hint}`;
 }
+
+const baseCounts = () => SOURCE === "mock" ? Object.fromEntries(CANDIDATE_PARTIES.map(p => [p, 0])) : {};
 
 function renderAll(rebuildDetail = false) {
   const a = aggregate(allContests());
@@ -609,28 +625,62 @@ function setText(id, txt) {
 }
 
 /* =========================================================
- * 輪詢迴圈（模擬中選會 API）
+ * 輪詢迴圈
+ *  live：讀 poller 發布的 results.json（中選會計票網頁的鏡像）
+ *  mock：simulateAll() 模擬開票
  * ========================================================= */
+const INTERVAL = SOURCE === "live" ? LIVE_POLL_INTERVAL : POLL_INTERVAL;
 const pollProg = $("#poll-prog");
 const POLL_C = 2 * Math.PI * 10;
 pollProg.style.strokeDasharray = POLL_C;
-let countdown = POLL_INTERVAL;
+let countdown = INTERVAL;
+let lastFetchedAt = null;
+let lastRendered = false;
+
+async function loadLive() {
+  // 以 30 秒為一格加查詢參數：所有觀眾共用同一份 CDN 快取，又不會卡在 5 分鐘舊資料
+  const bucket = Math.floor(Date.now() / (LIVE_POLL_INTERVAL * 1000));
+  const res = await fetch(`${LIVE_URL}?t=${bucket}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  if (json.fetchedAt === lastFetchedAt) return false;
+  lastFetchedAt = json.fetchedAt;
+  DATA = liveToData(json);
+  return json;
+}
 
 async function fetchResults() {
   $("#poll").classList.add("fetching");
-  $("#poll-text").textContent = "向中選會 API 查詢中…";
-  await new Promise(r => setTimeout(r, 400)); // 模擬網路延遲
-  simulateAll(DATA, TICK++);
-  $("#poll").classList.remove("fetching");
-  $("#poll-time").textContent = "最後更新 " + new Date().toLocaleTimeString("zh-TW", { hour12: false });
-  renderAll();
+  $("#poll-text").textContent = SOURCE === "live" ? "讀取中選會開票資料…" : "模擬開票中…";
+  try {
+    if (SOURCE === "live") {
+      const json = await loadLive();
+      if (json) {
+        const first = !lastRendered;
+        lastRendered = true;
+        const t = new Date(json.fetchedAt).toLocaleTimeString("zh-TW", { hour12: false });
+        $("#poll-time").textContent = `資料時間 ${t}`;
+        renderAll(first);
+      }
+    } else {
+      await new Promise(r => setTimeout(r, 400));
+      simulateAll(DATA, TICK++);
+      $("#poll-time").textContent = "最後更新 " + new Date().toLocaleTimeString("zh-TW", { hour12: false });
+      renderAll();
+    }
+  } catch (err) {
+    console.error(err);
+    $("#poll-time").textContent = "讀取失敗，稍後重試";
+  } finally {
+    $("#poll").classList.remove("fetching");
+  }
 }
 
 function tickCountdown() {
   countdown--;
-  if (countdown <= 0) { countdown = POLL_INTERVAL; fetchResults(); }
+  if (countdown <= 0) { countdown = INTERVAL; fetchResults(); }
   $("#poll-text").textContent = `${countdown} 秒後更新`;
-  pollProg.style.strokeDashoffset = POLL_C * (countdown / POLL_INTERVAL);
+  pollProg.style.strokeDashoffset = POLL_C * (countdown / INTERVAL);
 }
 
 document.addEventListener("keydown", e => {
@@ -639,6 +689,10 @@ document.addEventListener("keydown", e => {
   else if (selected) select(null);
 });
 
+if (SOURCE === "live") {
+  document.title = "Ballot Board · 2026 台灣地方選舉即時開票";
+  $("header h1 small").textContent = "資料來源：中選會計票資訊查詢網站（非官方鏡像，開票結果以中選會公告為準）";
+}
 buildNav();
 updateNav();
 updateLegend();

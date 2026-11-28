@@ -24,6 +24,59 @@ const PARTIES = {
 };
 const CANDIDATE_PARTIES = ["A", "B", "C", "D"];
 
+/* ---------- 即時資料來源 ----------
+ * 預設讀 poller 推到 data 分支的 results.json；網址加 ?source=mock 改用模擬資料。 */
+const SOURCE = new URLSearchParams(location.search).get("source") === "mock" ? "mock" : "live";
+const LIVE_URL = "https://raw.githubusercontent.com/kamira/ballot-board/data/results.json";
+const LIVE_POLL_INTERVAL = 30; // 秒；poller 每 60 秒更新一次
+
+// 真實政黨顏色（未列出的政黨依名稱產生固定顏色）
+const PARTY_COLORS = {
+  "中國國民黨": "#2d5bd7",
+  "民主進步黨": "#1b9431",
+  "台灣民眾黨": "#28c8c8",
+  "時代力量": "#f5c400",
+  "台灣基進": "#a73f24",
+  "社會民主黨": "#e5007f",
+  "綠黨": "#73be00",
+  "親民黨": "#ff6310",
+  "新黨": "#ffd400",
+  "無黨團結聯盟": "#c20f51",
+  "無黨籍及未經政黨推薦": "#9aa3b5",
+};
+
+function partyInfo(p) {
+  if (PARTIES[p]) return PARTIES[p];
+  let color = PARTY_COLORS[p];
+  if (!color) {
+    let h = 0;
+    for (const ch of p) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    color = `hsl(${h % 360}, 35%, 55%)`;
+  }
+  return { name: p === "無黨籍及未經政黨推薦" ? "無黨籍" : p, color };
+}
+
+/** results.json（poller 產出）→ DATA[view][county] = contest[]，欄位對齊模擬資料 */
+function liveToData(json) {
+  const DATA = {};
+  for (const [view, byCounty] of Object.entries(json.views)) {
+    DATA[view] = {};
+    for (const [county, list] of Object.entries(byCounty)) {
+      DATA[view][county] = list.map(c => {
+        const scale = c.stationsReported ? c.stationsTotal / c.stationsReported : 0;
+        return {
+          ...c,
+          town: null,
+          // 選舉人數只有已完成投票所的數字，未開完前同樣依投開票所比例推估
+          voters: c.stationsReported >= c.stationsTotal ? c.electorsReported : Math.round(c.electorsReported * scale),
+          candidates: c.candidates.map(k => ({ ...k })),
+        };
+      });
+    }
+  }
+  return DATA;
+}
+
 // 縣市選舉人數（約略值，僅供模擬比例）
 const ELECTORATE = {
   "新北市": 3400000, "臺中市": 2300000, "高雄市": 2300000, "臺北市": 2100000,
@@ -272,6 +325,8 @@ const predValid = c => c.candidates.reduce((a, k) => a + predVotes(c, k), 0);
 /** 預測當選者（開票完成時即為正式當選） */
 function electedOf(c) {
   if (!validVotes(c)) return [];
+  // 中選會已標註當選（◎ / ●）時以官方為準，婦女保障名額也會正確反映
+  if (isDone(c) && c.candidates.some(k => k.elected)) return c.candidates.filter(k => k.elected);
   if (isUnopposed(c)) {
     // 同額競選：得票數須達選舉人總數 20%
     const k = c.candidates[0];
