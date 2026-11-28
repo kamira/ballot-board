@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- 社群預覽圖（og.png）的原稿：1200×630。重新產生方式見 og/README.md -->
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8" />
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: radial-gradient(circle at 78% 50%, #1b2740 0%, #0f1420 62%);
+    color: #e8ecf4;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    position: relative;
+  }
+  .text { position: absolute; left: 72px; top: 78px; width: 640px; }
+  .live {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: #c0392b; color: #fff; font-weight: 800; font-size: 22px; letter-spacing: 2px;
+    padding: 6px 16px; border-radius: 6px;
+  }
+  .live::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  h1 { font-size: 76px; line-height: 1.12; margin: 26px 0 0; font-weight: 900; letter-spacing: 2px; }
+  h1 span { color: #f5c542; }
+  .sub { font-size: 30px; color: #b7c0d4; margin-top: 22px; letter-spacing: 1px; }
+  .tags { display: flex; gap: 12px; margin-top: 34px; flex-wrap: wrap; }
+  .tags div {
+    font-size: 22px; padding: 8px 18px; border-radius: 999px;
+    border: 2px solid #2a3550; background: #171e2e; color: #e8ecf4;
+  }
+  .foot { position: absolute; left: 72px; bottom: 54px; font-size: 22px; color: #8b96ad; }
+  .foot b { color: #e8ecf4; }
+  svg { position: absolute; right: 40px; top: 15px; width: 420px; height: 600px; }
+  path { stroke: #0f1420; stroke-width: 1.2; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="live">LIVE 即時開票</div>
+    <h1>2026 九合一<br><span>選舉開票地圖</span></h1>
+    <div class="sub">縣市長・縣市議員 得票、開票進度與預測得票</div>
+    <div class="tags"><div>22 縣市長</div><div>221 議員選區</div><div>每分鐘更新</div></div>
+  </div>
+  <div class="foot">資料來源：<b>中央選舉委員會計票資訊網站</b>　·　Ballot Board</div>
+  <svg id="map" viewBox="0 0 420 600"></svg>
+<script>
+  // 中性色：預覽圖不應看起來像真實開票結果
+  const colors = ["#3a4a6b", "#46597f", "#34425f", "#506690"];
+  d3.json("https://cdn.jsdelivr.net/npm/taiwan-atlas/counties-10t.json").then(topo => {
+    const fc = topojson.feature(topo, topo.objects.counties);
+    const main = fc.features.filter(f => !/金門|連江/.test(f.properties.COUNTYNAME));
+    const path = d3.geoPath(d3.geoMercator().fitExtent([[10, 10], [410, 590]], { type: "FeatureCollection", features: main }));
+    d3.select("#map").selectAll("path").data(main).join("path")
+      .attr("d", path)
+      .attr("fill", (f, i) => colors[i % colors.length])
+      .attr("stroke", "#f5c542").attr("stroke-opacity", 0.55);
+    document.body.dataset.ready = "1";
+  });
+</script>
+</body>
+</html>

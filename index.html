@@ -3,7 +3,31 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Ballot Board · 台灣選舉即時開票（Mockup）</title>
+<title>Ballot Board · 2026 台灣地方選舉即時開票</title>
+<meta name="description" content="2026 九合一選舉即時開票地圖：22 縣市長與 221 個議員選區的得票數、開票進度與預測得票，資料取自中央選舉委員會計票資訊網站，每分鐘更新。" />
+<meta name="theme-color" content="#f5c542" />
+<link rel="canonical" href="https://kamira.github.io/ballot-board/" />
+
+<!-- Open Graph（Discord、Facebook、LINE 等連結預覽） -->
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Ballot Board" />
+<meta property="og:locale" content="zh_TW" />
+<meta property="og:url" content="https://kamira.github.io/ballot-board/" />
+<meta property="og:title" content="2026 九合一選舉 即時開票地圖" />
+<meta property="og:description" content="縣市長・縣市議員得票數、開票進度與預測得票，點選縣市即可查看。資料取自中選會計票資訊網站，每分鐘更新；開票結果以中選會公告為準。" />
+<meta property="og:image" content="https://kamira.github.io/ballot-board/og.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="2026 九合一選舉開票地圖：台灣縣市地圖與即時開票標示" />
+
+<!-- Twitter / X 卡片（Discord 也會參考 summary_large_image 顯示大圖） -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="2026 九合一選舉 即時開票地圖" />
+<meta name="twitter:description" content="縣市長・縣市議員得票數、開票進度與預測得票，每分鐘更新。" />
+<meta name="twitter:image" content="https://kamira.github.io/ballot-board/og.png" />
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1420'/%3E%3Crect x='14' y='30' width='36' height='22' rx='3' fill='%23f5c542'/%3E%3Crect x='24' y='12' width='16' height='22' rx='2' fill='%23e8ecf4'/%3E%3Crect x='20' y='28' width='24' height='4' rx='2' fill='%230f1420'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="css/app.css" />
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
