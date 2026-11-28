@@ -761,8 +761,20 @@ function applyHash() {
   writeHash(); // 正規化（例如「台」→「臺」、無效的選區）
 }
 
+/** 分享用網址：即時模式指向 s/ 底下的分享頁（Discord 等會顯示該選舉的標題），其餘用 hash 網址 */
+function shareUrl() {
+  const cs = selected ? contestsOf(selected) : [];
+  const slugs = { mayor: "mayor", "council:regional": "council-regional", "council:plain": "council-plain", "council:mountain": "council-mountain" };
+  if (SOURCE !== "live" || !cs.length || !slugs[VIEW]) return location.href;
+  const base = new URL("s/", location.origin + location.pathname).href;
+  const code = cs[0].id.split("-")[1];
+  let url = `${base}${slugs[VIEW]}/${code}/`;
+  if (VIEW === "council:regional" && councilIdx > 0 && cs[councilIdx]) url += `${cs[councilIdx].id.split("-")[2]}/`;
+  return url;
+}
+
 async function copyLink(btn) {
-  const url = location.href;
+  const url = shareUrl();
   try {
     await navigator.clipboard.writeText(url);
     btn.textContent = "✓ 已複製";
