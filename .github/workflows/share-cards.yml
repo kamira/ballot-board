@@ -1,5 +1,5 @@
 # 自動產生連結預覽卡片：
-#   - s/ 底下每個開票結果的分享頁（標題、描述含候選人與目前開票狀態）
+#   - s/ 底下每個開票結果的分享頁（標題、描述含候選人；不含即時票數）
 #   - og.png 預覽圖（由 og/card.html 繪製）
 # 有變動才 commit；GITHUB_TOKEN 推送不會再觸發 workflow，不會循環。
 name: Build share cards
@@ -12,9 +12,7 @@ on:
       - og/card.html
       - .github/workflows/share-cards.yml
   schedule:
-    # 選舉夜 11/28 16:00–23:59（台灣時間）每 10 分鐘，帶上最新開票狀態
-    - cron: "*/10 8-15 28 11 *"
-    # 平時每天一次（候選人名單等變動）
+    # 每天一次（候選人名單等變動）
     - cron: "0 20 * * *"
   workflow_dispatch:
 

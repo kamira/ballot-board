@@ -8,8 +8,8 @@
     python tools/build_share_pages.py            # 從 data 分支讀最新 results.json
     python tools/build_share_pages.py path.json  # 從本機檔案讀
 
-平常由 GitHub Actions（.github/workflows/share-cards.yml）自動執行：
-選舉夜每 10 分鐘重建一次，描述會帶上目前開票進度與領先者。
+由 GitHub Actions（.github/workflows/share-cards.yml）自動執行：產生器或預覽圖原稿
+有改動時、以及每天一次。描述只放固定資訊（候選人、選區、席次），不含即時票數。
 """
 from __future__ import annotations
 
@@ -52,28 +52,6 @@ def fetch_results() -> dict:
         except Exception as e:  # noqa: BLE001
             print("讀取失敗", url, e)
     raise SystemExit("無法取得 results.json")
-
-
-def live_status(contests: list[dict]) -> str:
-    """目前開票狀態的一句話；尚未開票回傳空字串。"""
-    rep_ = sum(c["stationsReported"] for c in contests)
-    tot = sum(c["stationsTotal"] for c in contests)
-    if not rep_ or not tot:
-        return ""
-    if len(contests) == 1:
-        c = contests[0]
-        valid = sum(k["votes"] for k in c["candidates"]) or 1
-        lead = max(c["candidates"], key=lambda k: k["votes"])
-        share = lead["votes"] / valid * 100
-        if rep_ >= tot:
-            winners = [k for k in c["candidates"] if k["elected"]] or [lead]
-            if c["seats"] == 1:
-                w = winners[0]
-                return f"開票完成：{w['no']}號{w['name']} 當選（{w['votes'] / valid * 100:.1f}%）。"
-            return f"開票完成：{'、'.join(k['name'] for k in winners)} 當選。"
-        if c["seats"] == 1:
-            return f"開票 {rep_ / tot * 100:.1f}%：{lead['no']}號{lead['name']} 領先（{share:.1f}%）。"
-    return f"開票 {rep_ / tot * 100:.1f}%{'（已完成）' if rep_ >= tot else ''}。"
 
 
 def candidates_line(c: dict, limit: int = 8) -> str:
@@ -139,13 +117,13 @@ def main():
             if view == "mayor":
                 c = contests[0]
                 title = f"{county}長 開票結果｜2026 九合一即時開票"
-                desc = (f"{live_status(contests)}{county}長即時開票：得票數、開票進度與預測得票。"
+                desc = (f"{county}長即時開票：得票數、開票進度與預測得票。"
                         f"候選人：{candidates_line(c)}。資料取自中選會，每分鐘更新。")
             else:
                 seats = sum(c["seats"] for c in contests)
                 kind = VIEW_LABEL[view]
                 title = f"{county}{kind} 開票結果｜2026 九合一即時開票"
-                desc = (f"{live_status(contests)}{county}{kind}即時開票：{len(contests)} 個選區、應選 {seats} 席，"
+                desc = (f"{county}{kind}即時開票：{len(contests)} 個選區、應選 {seats} 席，"
                         f"各選區候選人得票、當選線與預測席次。資料取自中選會，每分鐘更新。")
             url = f"{SITE}s/{slug}/{code}/"
             dest = OUT / slug / code
@@ -159,7 +137,7 @@ def main():
                     dcode = c["id"].split("-")[2]
                     durl = f"{url}{dcode}/"
                     dtitle = f"{county}議員 {c['title']} 開票結果｜2026 九合一即時開票"
-                    ddesc = (f"{live_status([c])}{county}議員{c['title']}（應選 {c['seats']} 席）即時開票。"
+                    ddesc = (f"{county}議員{c['title']}（應選 {c['seats']} 席）即時開票。"
                              f"候選人：{candidates_line(c)}。資料取自中選會，每分鐘更新。")
                     ddest = dest / dcode
                     ddest.mkdir(parents=True, exist_ok=True)

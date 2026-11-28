@@ -6,7 +6,7 @@
 | 產物 | 來源 | 何時重建 |
 |---|---|---|
 | `og.png`（1200×630 預覽圖） | `og/card.html`，在 runner 上用 headless Chrome 截圖 | `card.html` 或 workflow 有改動時、手動觸發時 |
-| `s/<類別>/<縣市代碼>/[<選區>/]index.html` 分享頁 | `tools/build_share_pages.py` 讀 data 分支的 `results.json` | 選舉夜每 10 分鐘（描述含開票進度與領先者）、平時每天一次、產生器有改動時 |
+| `s/<類別>/<縣市代碼>/[<選區>/]index.html` 分享頁 | `tools/build_share_pages.py` 讀 data 分支的 `results.json` | 產生器有改動時、每天一次（描述只含候選人與選區，不含即時票數） |
 
 要立刻重建：Actions → Build share cards → Run workflow，或
 
