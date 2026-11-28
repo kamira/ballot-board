@@ -1,0 +1,76 @@
+# 自動產生連結預覽卡片：
+#   - s/ 底下每個開票結果的分享頁（標題、描述含候選人與目前開票狀態）
+#   - og.png 預覽圖（由 og/card.html 繪製）
+# 有變動才 commit；GITHUB_TOKEN 推送不會再觸發 workflow，不會循環。
+name: Build share cards
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - tools/build_share_pages.py
+      - og/card.html
+      - .github/workflows/share-cards.yml
+  schedule:
+    # 選舉夜 11/28 16:00–23:59（台灣時間）每 10 分鐘，帶上最新開票狀態
+    - cron: "*/10 8-15 28 11 *"
+    # 平時每天一次（候選人名單等變動）
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: share-cards
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build share pages
+        env:
+          PYTHONUTF8: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/build_share_pages.py
+
+      - name: Check whether the preview image needs rendering
+        id: og
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ] || [ ! -f og.png ]; then
+            echo "render=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install CJK fonts
+        if: steps.og.outputs.render == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+
+      - name: Render og.png
+        if: steps.og.outputs.render == 'true'
+        run: |
+          google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
+            --force-device-scale-factor=1 --window-size=1200,630 --virtual-time-budget=10000 \
+            --screenshot="$PWD/og.png" "file://$PWD/og/card.html"
+
+      - name: Commit changes
+        run: |
+          git add s og.png
+          if git diff --cached --quiet; then
+            echo "沒有變動"
+            exit 0
+          fi
+          git config user.name "ballot-board-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Rebuild share cards"
+          for i in 1 2 3; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

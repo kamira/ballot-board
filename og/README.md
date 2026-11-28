@@ -1,13 +1,17 @@
-# 社群預覽圖
+# 連結預覽卡片
 
-`og.png`（1200×630）是 Discord、Facebook、LINE、X 等貼上連結時顯示的預覽圖，原稿是 `og/card.html`。
+貼連結到 Discord、Facebook、LINE、X 時顯示的預覽，全部由 GitHub Actions 自動產生
+（`.github/workflows/share-cards.yml`），不需要手動跑：
 
-修改 `card.html` 後，在 repo 根目錄用 PowerShell 重新產生：
+| 產物 | 來源 | 何時重建 |
+|---|---|---|
+| `og.png`（1200×630 預覽圖） | `og/card.html`，在 runner 上用 headless Chrome 截圖 | `card.html` 或 workflow 有改動時、手動觸發時 |
+| `s/<類別>/<縣市代碼>/[<選區>/]index.html` 分享頁 | `tools/build_share_pages.py` 讀 data 分支的 `results.json` | 選舉夜每 10 分鐘（描述含開票進度與領先者）、平時每天一次、產生器有改動時 |
+
+要立刻重建：Actions → Build share cards → Run workflow，或
 
 ```powershell
-$edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-$root = (Get-Location).Path
-Start-Process -FilePath $edge -Wait -ArgumentList @("--headless=new","--disable-gpu","--hide-scrollbars","--force-device-scale-factor=1","--window-size=1200,630","--virtual-time-budget=10000","--user-data-dir=$env:TEMP\bb-edge-profile","--screenshot=$root\og.png","file:///$($root -replace '\\','/')/og/card.html")
+gh workflow run share-cards.yml
 ```
 
-Discord 會快取預覽：已貼過的連結要在網址後加參數（例如 `?v=2`）才會重新抓。
+Discord 會快取預覽：同一個連結貼過後，描述不一定馬上更新；在網址後加參數（例如 `?v=2`）可強制重抓。
