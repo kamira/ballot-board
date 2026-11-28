@@ -398,8 +398,12 @@ function shellHTML() {
     ${controls}
     <div id="dyn"></div>
     <div class="method">
-      <b>預測方式</b>　預測得票 ＝ 目前得票 ÷ 已開票投開票所的領票數 × 全部投開票所的總領票數。<br>
-      也就是以「得票 / 領票」比例，套用到全部投開票所的領票數；開票完成時預測值即等於最終得票。
+      ${grp === "mayor" && cs[0].pred
+        ? `<b>預測方式（分區等比例放大）</b>　各鄉鎮市區分別放大後加總：已開票的鄉鎮市區以「得票 ÷ 已開領票數 × 該區總領票數」推估；
+           尚未開票的鄉鎮市區，以已開部分的預測得票率 × 該區投開票所數 × 每所平均票數補上。<br>
+           避免先開出的地區左右整個縣市的預測；鄉鎮市區資料約每 4 分鐘更新，開票完成時預測值即等於最終得票。`
+        : `<b>預測方式</b>　${grp === "council" ? "各選區分別計算：" : ""}預測得票 ＝ 目前得票 ÷ 已開票投開票所的領票數 × 全部投開票所的總領票數。<br>
+           也就是以「得票 / 領票」比例，套用到全部投開票所的領票數；開票完成時預測值即等於最終得票。`}
     </div>
     <div class="api-note">
       ${SOURCE === "live"
@@ -474,12 +478,18 @@ function shareBar(c) {
 }
 
 /* ---------- 縣市長 ---------- */
+/** 預測第一名與第二名的差距，例如「何欣純 +23,513 票」 */
+function predGap(c) {
+  const byPred = [...c.candidates].sort((a, b) => predVotes(c, b) - predVotes(c, a));
+  if (byPred.length < 2) return "–";
+  return `${byPred[0].name} +${fmt(predVotes(c, byPred[0]) - predVotes(c, byPred[1]))} 票`;
+}
 function mayorHTML(c) {
   const list = ranked(c);
   const gap = list.length > 1 ? list[0].votes - list[1].votes : 0;
   return shareBar(c) + `
     <div class="section-title">候選人得票
-      <span class="right">${validVotes(c) ? `領先差距 ${fmt(gap)} 票 · 預測差距 ${fmt(predVotes(c, list[0]) - predVotes(c, list[1] ?? list[0]))} 票` : ""}</span>
+      <span class="right">${validVotes(c) ? `領先差距 ${fmt(gap)} 票 · 預測差距 ${predGap(c)}` : ""}</span>
     </div>` + list.map((k, i) => candCard(c, k, i)).join("");
 }
 

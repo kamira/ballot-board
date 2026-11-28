@@ -72,6 +72,7 @@ function liveToData(json) {
           // 選舉人數只有已完成投票所的數字，未開完前同樣依投開票所比例推估
           voters: c.stationsReported >= c.stationsTotal ? c.electorsReported : Math.round(c.electorsReported * scale),
           candidates: c.candidates.map(k => ({ ...k })),
+          pred: c.towns ? stratifiedPrediction(c) : null,
         };
       });
     }
@@ -319,7 +320,36 @@ const isUnopposed = c => c.candidates.length === 1 && c.seats === 1;
 const ranked = c => [...c.candidates].sort((a, b) => b.votes - a.votes || a.no - b.no);
 const leaderOf = c => (validVotes(c) ? ranked(c)[0] : null);
 
+/**
+ * 分層預測（縣市長）：各鄉鎮市區各自等比例放大後加總。
+ *   已開票的鄉鎮市區：得票 × 該區總投開票所 ÷ 該區已開投開票所
+ *     （= 得票 ÷ 該區已開領票數 × 該區推估總領票數，領票數依投開票所比例推估）
+ *   尚未開票的鄉鎮市區：已開部分的預測得票率 × 該區投開票所數 × 每所平均有效票
+ * 可避免「先開出的地區」左右整個縣市的預測。回傳 {號次: 預測票數}；沒有鄉鎮市區資料時回傳 null。
+ */
+function stratifiedPrediction(c) {
+  const towns = Object.values(c.towns ?? {});
+  if (!towns.some(t => t.st[0] > 0)) return null;
+  const n = c.candidates.length;
+  const pred = new Array(n).fill(0);
+  let repStations = 0, repVotes = 0, missingStations = 0;
+  for (const t of towns) {
+    const [rep, tot] = t.st;
+    if (!rep) { missingStations += tot; continue; }
+    for (let i = 0; i < n; i++) pred[i] += (t.v[i] ?? 0) * tot / rep;
+    repStations += rep;
+    repVotes += t.v.reduce((a, b) => a + b, 0);
+  }
+  const sum = pred.reduce((a, b) => a + b, 0);
+  const perStation = repStations ? repVotes / repStations : 0;
+  if (sum) for (let i = 0; i < n; i++) pred[i] += (pred[i] / sum) * missingStations * perStation;
+  return Object.fromEntries(c.candidates.map((k, i) => [k.no, Math.round(pred[i])]));
+}
+
 function predVotes(c, k) {
+  if (isDone(c)) return k.votes;               // 開完票即為最終得票
+  if (c.pred && c.pred[k.no] != null) return c.pred[k.no];
+  // 沒有鄉鎮市區資料（議員各選區本身就是各自放大）：依領票數比例放大
   return c.issuedReported ? Math.round((k.votes * c.issuedTotal) / c.issuedReported) : 0;
 }
 const predValid = c => c.candidates.reduce((a, k) => a + predVotes(c, k), 0);
@@ -334,7 +364,8 @@ function electedOf(c) {
     const k = c.candidates[0];
     return predVotes(c, k) >= c.voters * 0.2 ? [k] : [];
   }
-  return ranked(c).slice(0, c.seats);
+  // 開票中：依預測得票排序（分區預測可能與目前領先者不同）
+  return [...c.candidates].sort((a, b) => predVotes(c, b) - predVotes(c, a) || a.no - b.no).slice(0, c.seats);
 }
 
 function aggregate(list) {
