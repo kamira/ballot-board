@@ -142,13 +142,34 @@ async function initMap() {
   DATA = SOURCE === "mock" ? buildAll(countyFeatures.map(f => f.properties.county), townsByCounty) : {};
 }
 
+/** 縣市長：該縣市某鄉鎮市區的開票結果（poller 的 towns 欄位），沒有則回傳 null */
+function mayorTown(county, townName) {
+  const c = contestsOf(county, "mayor")[0];
+  const t = c?.towns?.[norm(townName)] ?? c?.towns?.[townName];
+  if (!t) return null;
+  const cands = c.candidates.map((k, i) => ({ ...k, votes: t.v[i] ?? 0 }));
+  return { stRep: t.st[0], stTot: t.st[1], issued: t.iss, cands, valid: cands.reduce((a, k) => a + k.votes, 0) };
+}
+
+function townFill(d) {
+  if (VIEW !== "mayor") return null;
+  const t = mayorTown(selected, d.properties.TOWNNAME);
+  if (!t || !t.valid) return null;
+  const lead = t.cands.reduce((a, b) => (b.votes > a.votes ? b : a));
+  const c = d3.color(color(lead.party));
+  c.opacity = 0.3 + 0.7 * (t.stTot ? t.stRep / t.stTot : 0);
+  return c.formatRgb();
+}
+
 function drawTowns() {
   const list = selected ? townFeatures.filter(t => t.properties.county === selected) : [];
-  townLayer.classed("interactive", VIEW === "village");
+  const hoverable = VIEW === "village" || VIEW === "mayor";
+  townLayer.classed("interactive", hoverable);
   townLayer.selectAll("path")
     .data(list, d => d.properties.TOWNCODE)
     .join(enter => enter.append("path").call(p => p.append("title")))
     .attr("d", d => pathOf.get(selected)(d))
+    .style("fill", d => townFill(d))
     .classed("on", d => VIEW === "village" && d.properties.TOWNNAME === villageTown)
     .on("click", (e, d) => {
       e.stopPropagation();
@@ -158,11 +179,15 @@ function drawTowns() {
       renderDetail(true);
       drawTowns();
     })
-    .select("title").text(d => d.properties.TOWNNAME);
+    .on("mousemove", (e, d) => { if (VIEW === "mayor") showTownTip(e, d.properties.TOWNNAME); })
+    .on("mouseleave", hideTip)
+    .select("title").text(d => (VIEW === "village" ? d.properties.TOWNNAME : ""));
 }
 
 function countyFill(name) {
   const cs = contestsOf(name);
+  // 縣市長選定縣市且有鄉鎮市區資料時，底色改中性，讓各鄉鎮市區自己的顏色看得出差異
+  if (VIEW === "mayor" && name === selected && cs[0]?.towns && Object.keys(cs[0].towns).length) return "var(--empty)";
   if (!cs.length) return "var(--none)";
   const a = aggregate(cs);
   if (!a.valid) return "var(--empty)";
@@ -255,6 +280,35 @@ function showTip(e, name) {
 }
 const hideTip = () => tip.classList.remove("show");
 
+/** 縣市長：滑到鄉鎮市區時顯示各候選人得票數與得票率 */
+function showTownTip(e, townName) {
+  const t = mayorTown(selected, townName);
+  let body;
+  if (!t) {
+    body = `<div class="row"><span>尚無鄉鎮市區資料</span><span></span></div>`;
+  } else {
+    body = `<div class="row"><span>投開票所</span><span>${fmt(t.stRep)} / ${fmt(t.stTot)}（${pct(t.stRep, t.stTot).toFixed(0)}%）</span></div>`;
+    if (!t.valid) {
+      body += `<div class="row"><span>尚未開票</span><span></span></div>`;
+    } else {
+      body += `<div class="town-cands">${[...t.cands].sort((a, b) => b.votes - a.votes).map(k => `
+        <div class="tc-row">
+          <span class="tc-name">${dot(k.party)}${k.no} ${k.name}</span>
+          <span class="tc-votes">${fmt(k.votes)} 票</span>
+          <span class="tc-pct">${pct(k.votes, t.valid).toFixed(1)}%</span>
+          <div class="tc-bar"><div style="width:${pct(k.votes, t.valid)}%;background:${color(k.party)}"></div></div>
+        </div>`).join("")}</div>
+        <div class="row"><span>有效票</span><span>${fmt(t.valid)}</span></div>`;
+    }
+  }
+  tip.innerHTML = `<b>${townName}</b>${body}`;
+  tip.classList.add("show");
+  // 靠近視窗邊緣時往內放，避免被切掉
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - r.width - 8) + "px";
+  tip.style.top = Math.min(e.clientY + 14, innerHeight - r.height - 8) + "px";
+}
+
 /* =========================================================
  * 選取
  * ========================================================= */
@@ -262,7 +316,8 @@ function select(name) {
   selected = name;
   councilIdx = 0; villageTown = ""; villageQuery = ""; expanded.clear();
   document.body.classList.toggle("selected", !!name);
-  g.selectAll("path.county").classed("active", f => f.properties.county === name);
+  g.selectAll("path.county").classed("active", f => f.properties.county === name)
+    .style("fill", f => countyFill(f.properties.county));
   hideTip();
   updateNav();
   drawTowns();
@@ -622,6 +677,7 @@ function renderAll(rebuildDetail = false) {
   setText("h-turnout", `${pct(a.issTot, a.voters).toFixed(1)}%`);
   $("#overview").innerHTML = overviewHTML();
   g.selectAll("path.county").style("fill", f => countyFill(f.properties.county));
+  if (selected) townLayer.selectAll("path").style("fill", d => townFill(d));
   renderDetail(rebuildDetail);
 }
 

@@ -37,6 +37,8 @@ DATA_WORKTREE = ROOT / ".data-branch"
 REPO = ROOT.parent
 
 COUNCIL_PREFIX = {"regional": "T1", "plain": "T2", "mountain": "T3"}
+# 縣市長的鄉鎮市區頁共 368 頁，分 4 批輪流抓：每個鄉鎮市區約 4 分鐘更新一次
+TOWN_BATCHES = 4
 
 
 def log(*a):
@@ -160,7 +162,11 @@ def load_structure(fetcher: Fetcher) -> list[dict]:
     counties = []
     for key in tree["_AREAROOT"]["next"]:
         node = tree[key]
-        c = {"code": node["serial"]["c"], "name": node["zh"], "districts": []}
+        c = {"code": node["serial"]["c"], "name": node["zh"], "districts": [], "towns": []}
+        for tkey in node.get("next", []):
+            t = tree.get(tkey)
+            if isinstance(t, list) and t[0] in (0, 1):
+                c["towns"].append({"code": t[1], "name": t[2]})
         for ov in node.get("overrides", []):
             if ov.get("conditions", {}).get("ancestors") == ["qbd0"]:
                 for dkey in ov["mutations"]["next"]:
@@ -175,8 +181,8 @@ def load_structure(fetcher: Fetcher) -> list[dict]:
     return counties
 
 
-def serial(county: str, district: str = "00") -> str:
-    return f"{county}{district}0000000000"
+def serial(county: str, district: str = "00", town: str = "000") -> str:
+    return f"{county}{district}{town}0000000"
 
 
 # ---------------------------------------------------------------- 組合
@@ -204,8 +210,33 @@ def district_label(d: dict) -> str:
     return f"第{d['num']}選舉區{suffix}"
 
 
-def poll_once(fetcher: Fetcher, counties: list[dict], workers: int) -> dict:
+def town_results(c: dict, town_pages: dict, summary_rows: dict, cand_nos: list[int]) -> dict:
+    """{鄉鎮市區: {st:[已送,總數], iss:領票數, v:[依號次排列的得票]}}"""
+    out = {}
+    for t in c["towns"]:
+        page = town_pages.get((c["code"], t["code"]))
+        if not page:
+            continue
+        parsed = parse_candidates(page)
+        votes = {k["no"]: k["votes"] for k in parsed["candidates"]}
+        row = summary_rows.get(t["name"], {})
+        out[t["name"]] = {
+            "st": [parsed["stationsReported"], parsed["stationsTotal"]],
+            "iss": row.get("issued", 0),
+            "v": [votes.get(no, 0) for no in cand_nos],
+        }
+    return out
+
+
+TOWN_PAGES: dict = {}  # 上一次抓到的鄉鎮市區頁，沒輪到的批次沿用
+
+
+def poll_once(fetcher: Fetcher, counties: list[dict], workers: int, cycle: int = 0) -> dict:
     jobs = {}
+    all_towns = [(c["code"], t["code"]) for c in counties for t in c["towns"]]
+    for i, (cc, tc) in enumerate(all_towns):
+        if cycle == 0 or i % TOWN_BATCHES == cycle % TOWN_BATCHES:
+            jobs[("TCT", cc, tc)] = PAGE.format(prefix="TC", serial=serial(cc, town=tc))
     for c in counties:
         jobs[("TC", c["code"])] = PAGE.format(prefix="TC", serial=serial(c["code"]))
         jobs[("SC", c["code"])] = PAGE.format(prefix="SC", serial=serial(c["code"]))
@@ -220,14 +251,19 @@ def poll_once(fetcher: Fetcher, counties: list[dict], workers: int) -> dict:
         futs = {ex.submit(fetcher.get, url): key for key, url in jobs.items()}
         for f in cf.as_completed(futs):
             pages[futs[f]] = f.result()
+    for key, body in pages.items():
+        if key[0] == "TCT" and body:
+            TOWN_PAGES[key[1:]] = body
 
     views: dict[str, dict] = {"mayor": {}, "council:regional": {}, "council:plain": {}, "council:mountain": {}}
     for c in counties:
         name, code = c["name"], c["code"]
         tc, sc = pages.get(("TC", code)), pages.get(("SC", code))
         if tc:
-            summary = parse_summary(sc).get("總計") if sc else None
-            views["mayor"][name] = [contest(f"TC-{code}", f"{name}長", parse_candidates(tc), summary)]
+            rows = parse_summary(sc) if sc else {}
+            mayor = contest(f"TC-{code}", f"{name}長", parse_candidates(tc), rows.get("總計"))
+            mayor["towns"] = town_results(c, TOWN_PAGES, rows, [k["no"] for k in mayor["candidates"]])
+            views["mayor"][name] = [mayor]
         st = parse_summary(pages[("ST", code)]) if pages.get(("ST", code)) else {}
         for d in c["districts"]:
             page = pages.get((COUNCIL_PREFIX[d["type"]], code, d["code"]))
@@ -298,14 +334,17 @@ def main():
     OUT_DIR.mkdir(exist_ok=True)
     fetcher = Fetcher()
     counties = load_structure(fetcher)
-    log(f"結構：{len(counties)} 縣市，{sum(len(c['districts']) for c in counties)} 個議員選區")
+    log(f"結構：{len(counties)} 縣市，{sum(len(c['districts']) for c in counties)} 個議員選區，"
+        f"{sum(len(c['towns']) for c in counties)} 個鄉鎮市區")
 
     started = time.time()
+    cycle = 0
     while True:
         t0 = time.time()
         fetcher.stats = {"200": 0, "304": 0, "err": 0}
         try:
-            payload = poll_once(fetcher, counties, args.workers)
+            payload = poll_once(fetcher, counties, args.workers, cycle)
+            cycle += 1
             out = OUT_DIR / "results.json"
             tmp = out.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
