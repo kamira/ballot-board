@@ -1,0 +1,41 @@
+# 選舉夜在 GitHub Actions 上執行 poller：每 60 秒抓中選會計票網頁，推送 results.json 到 data 分支。
+# 單一 job 最多跑 6 小時；排程每 30 分鐘檢查一次，前一輪結束或中斷時會自動接手。
+name: Poll CEC results
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "執行分鐘數（最多 345）"
+        default: "345"
+  schedule:
+    # 11/28 16:00–23:59（台灣時間）= 08:00–15:59 UTC
+    - cron: "*/30 8-15 28 11 *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: poll-cec
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configure git
+        run: |
+          git config user.name "ballot-board-poller"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Poll
+        env:
+          PYTHONUTF8: "1"
+          PYTHONUNBUFFERED: "1"
+        run: python poller/poller.py --max-minutes "${{ github.event.inputs.minutes || '345' }}"

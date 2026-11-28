@@ -290,6 +290,8 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--no-push", action="store_true")
+    ap.add_argument("--max-minutes", type=float, default=0,
+                    help="執行這麼多分鐘後結束（GitHub Actions 單一 job 上限 6 小時）")
     args = ap.parse_args()
     interval = max(60, args.interval)
 
@@ -298,6 +300,7 @@ def main():
     counties = load_structure(fetcher)
     log(f"結構：{len(counties)} 縣市，{sum(len(c['districts']) for c in counties)} 個議員選區")
 
+    started = time.time()
     while True:
         t0 = time.time()
         fetcher.stats = {"200": 0, "304": 0, "err": 0}
@@ -316,6 +319,9 @@ def main():
         except Exception as e:  # noqa: BLE001 — 單輪失敗不中斷，下一輪重試
             log("本輪失敗：", repr(e))
         if args.once:
+            break
+        if args.max_minutes and time.time() - started > args.max_minutes * 60:
+            log("到達執行時間上限，結束")
             break
         time.sleep(max(5, interval - (time.time() - t0)))
 
