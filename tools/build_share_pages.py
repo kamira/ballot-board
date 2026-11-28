@@ -2,14 +2,15 @@
 產生分享頁 s/<view>/<縣市代碼>/[<選區>/]index.html。
 
 網址 # 之後的部分不會送到伺服器，Discord 等連結預覽只看得到首頁的 meta。
-所以每個開票結果各有一個小靜態頁：帶自己的標題與描述（含候選人名單），
-瀏覽器開啟時立刻轉到 /#/<view>/<縣市>[/<選區>]。
+所以每個開票結果各有一個小靜態頁：標題與描述只寫「哪一屆、哪一種投票」
+（例如「115年地方公職人員選舉｜臺南市長」），瀏覽器開啟時立刻轉到 /#/<view>/<縣市>[/<選區>]。
+內容不含候選人或票數，開票期間不需要更新；results.json 只用來列出有哪些選區。
 
     python tools/build_share_pages.py            # 從 data 分支讀最新 results.json
     python tools/build_share_pages.py path.json  # 從本機檔案讀
 
-由 GitHub Actions（.github/workflows/share-cards.yml）自動執行：產生器或預覽圖原稿
-有改動時、以及每天一次。描述只放固定資訊（候選人、選區、席次），不含即時票數。
+由 GitHub Actions（.github/workflows/share-cards.yml）在產生器或預覽圖原稿有改動時自動執行；
+本機要更新也可以直接跑這支程式再 commit。
 """
 from __future__ import annotations
 
@@ -28,16 +29,16 @@ RESULTS_RAW = "https://raw.githubusercontent.com/kamira/ballot-board/data/result
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "s"
 
+ELECTION = "115年地方公職人員選舉"  # 哪一屆
+ELECTION_ALT = "2026 九合一"
+
+# 哪一種投票：{縣市} 後面接的字
 VIEW_LABEL = {
-    "mayor": "縣市長",
+    "mayor": "長",
     "council:regional": "議員",
-    "council:plain": "平地原住民議員",
-    "council:mountain": "山地原住民議員",
+    "council:plain": "議員（平地原住民）",
+    "council:mountain": "議員（山地原住民）",
 }
-
-
-def party_short(p: str) -> str:
-    return "無黨籍" if p == "無黨籍及未經政黨推薦" else p
 
 
 def fetch_results() -> dict:
@@ -54,12 +55,6 @@ def fetch_results() -> dict:
     raise SystemExit("無法取得 results.json")
 
 
-def candidates_line(c: dict, limit: int = 8) -> str:
-    names = [f"{k['no']}號{k['name']}（{party_short(k['party'])}）" for k in c["candidates"][:limit]]
-    more = len(c["candidates"]) - limit
-    return "、".join(names) + (f" 等 {len(c['candidates'])} 人" if more > 0 else "")
-
-
 def page(*, title: str, desc: str, url: str, target: str) -> str:
     e = lambda s: html.escape(s, quote=True)  # noqa: E731
     return f"""<!DOCTYPE html>
@@ -72,7 +67,7 @@ def page(*, title: str, desc: str, url: str, target: str) -> str:
 <meta name="theme-color" content="#f5c542" />
 <link rel="canonical" href="{e(url)}" />
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="Ballot Board · 2026 九合一即時開票" />
+<meta property="og:site_name" content="Ballot Board" />
 <meta property="og:locale" content="zh_TW" />
 <meta property="og:url" content="{e(url)}" />
 <meta property="og:title" content="{e(title)}" />
@@ -114,17 +109,9 @@ def main():
         slug = view.replace(":", "-")
         for county, contests in by_county.items():
             code = contests[0]["id"].split("-")[1]
-            if view == "mayor":
-                c = contests[0]
-                title = f"{county}長 開票結果｜2026 九合一即時開票"
-                desc = (f"{county}長即時開票：得票數、開票進度與預測得票。"
-                        f"候選人：{candidates_line(c)}。資料取自中選會，每分鐘更新。")
-            else:
-                seats = sum(c["seats"] for c in contests)
-                kind = VIEW_LABEL[view]
-                title = f"{county}{kind} 開票結果｜2026 九合一即時開票"
-                desc = (f"{county}{kind}即時開票：{len(contests)} 個選區、應選 {seats} 席，"
-                        f"各選區候選人得票、當選線與預測席次。資料取自中選會，每分鐘更新。")
+            race = f"{county}{VIEW_LABEL[view]}"
+            title = f"{ELECTION}｜{race}"
+            desc = f"{ELECTION_ALT}・{race} 開票結果"
             url = f"{SITE}s/{slug}/{code}/"
             dest = OUT / slug / code
             dest.mkdir(parents=True, exist_ok=True)
@@ -136,9 +123,9 @@ def main():
                 for i, c in enumerate(contests, start=1):
                     dcode = c["id"].split("-")[2]
                     durl = f"{url}{dcode}/"
-                    dtitle = f"{county}議員 {c['title']} 開票結果｜2026 九合一即時開票"
-                    ddesc = (f"{county}議員{c['title']}（應選 {c['seats']} 席）即時開票。"
-                             f"候選人：{candidates_line(c)}。資料取自中選會，每分鐘更新。")
+                    drace = f"{race} {c['title']}"
+                    dtitle = f"{ELECTION}｜{drace}"
+                    ddesc = f"{ELECTION_ALT}・{drace} 開票結果"
                     ddest = dest / dcode
                     ddest.mkdir(parents=True, exist_ok=True)
                     (ddest / "index.html").write_text(
