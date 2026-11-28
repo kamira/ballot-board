@@ -637,12 +637,28 @@ let countdown = INTERVAL;
 let lastFetchedAt = null;
 let lastRendered = false;
 
-async function loadLive() {
-  // 以 30 秒為一格加查詢參數：所有觀眾共用同一份 CDN 快取，又不會卡在 5 分鐘舊資料
-  const bucket = Math.floor(Date.now() / (LIVE_POLL_INTERVAL * 1000));
-  const res = await fetch(`${LIVE_URL}?t=${bucket}`, { cache: "no-store" });
+let apiBlockedUntil = 0;
+
+async function fetchLiveJson() {
+  if (Date.now() > apiBlockedUntil) {
+    try {
+      const res = await fetch(LIVE_API, { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-cache" });
+      if (res.ok) return res.json();
+      if (res.status === 403 || res.status === 429) {
+        const reset = Number(res.headers.get("X-RateLimit-Reset")) * 1000;
+        apiBlockedUntil = reset > Date.now() ? reset : Date.now() + 10 * 60 * 1000;
+      }
+    } catch (err) {
+      console.warn("GitHub API 讀取失敗，改用 raw", err);
+    }
+  }
+  const res = await fetch(`${LIVE_RAW}?t=${Math.floor(Date.now() / 60000)}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = await res.json();
+  return res.json();
+}
+
+async function loadLive() {
+  const json = await fetchLiveJson();
   if (json.fetchedAt === lastFetchedAt) return false;
   lastFetchedAt = json.fetchedAt;
   DATA = liveToData(json);

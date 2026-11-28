@@ -27,8 +27,10 @@ const CANDIDATE_PARTIES = ["A", "B", "C", "D"];
 /* ---------- 即時資料來源 ----------
  * 預設讀 poller 推到 data 分支的 results.json；網址加 ?source=mock 改用模擬資料。 */
 const SOURCE = new URLSearchParams(location.search).get("source") === "mock" ? "mock" : "live";
-const LIVE_URL = "https://raw.githubusercontent.com/kamira/ballot-board/data/results.json";
-const LIVE_POLL_INTERVAL = 30; // 秒；poller 每 60 秒更新一次
+// 優先用 GitHub contents API（即時、每位觀眾每小時 60 次）；額度用完時改用 raw（CDN 快取約 5 分鐘）
+const LIVE_API = "https://api.github.com/repos/kamira/ballot-board/contents/results.json?ref=data";
+const LIVE_RAW = "https://raw.githubusercontent.com/kamira/ballot-board/data/results.json";
+const LIVE_POLL_INTERVAL = 75; // 秒；48 次/小時，低於 API 額度；poller 每 60 秒更新一次
 
 // 真實政黨顏色（未列出的政黨依名稱產生固定顏色）
 const PARTY_COLORS = {
