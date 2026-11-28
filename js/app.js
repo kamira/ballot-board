@@ -81,6 +81,7 @@ function setView(view) {
   updateLegend();
   renderAll(true);
   drawTowns();
+  writeHash();
 }
 
 /* =========================================================
@@ -153,6 +154,7 @@ function drawTowns() {
       e.stopPropagation();
       if (VIEW !== "village") return;
       villageTown = villageTown === d.properties.TOWNNAME ? "" : d.properties.TOWNNAME;
+      writeHash();
       renderDetail(true);
       drawTowns();
     })
@@ -265,6 +267,7 @@ function select(name) {
   updateNav();
   drawTowns();
   if (name) { renderDetail(true); zoomToCounty(name); } else resetZoom();
+  writeHash();
 }
 
 /* =========================================================
@@ -295,7 +298,10 @@ function shellHTML() {
         <h2>${titles[grp]}</h2>
         <div class="sub" id="d-sub"></div>
       </div>
-      <button class="close-btn" data-act="close">← 返回全國（Esc）</button>
+      <div class="head-actions">
+        <button class="close-btn" data-act="share" title="複製這個開票結果的連結">🔗 複製連結</button>
+        <button class="close-btn" data-act="close">← 返回全國（Esc）</button>
+      </div>
     </div>`;
   if (!cs.length) {
     const live = SOURCE === "live" && !allContests().length;
@@ -527,10 +533,12 @@ function referendumHTML(c) {
 $("#detail").addEventListener("click", e => {
   const t = e.target;
   if (t.closest("[data-act=close]")) return select(null);
+  const share = t.closest("[data-act=share]");
+  if (share) return copyLink(share);
   const d = t.closest("[data-district]");
-  if (d) { councilIdx = +d.dataset.district; return renderDetail(true); }
+  if (d) { councilIdx = +d.dataset.district; writeHash(); return renderDetail(true); }
   const town = t.closest("[data-town]");
-  if (town) { villageTown = town.dataset.town; drawTowns(); return renderDetail(true); }
+  if (town) { villageTown = town.dataset.town; drawTowns(); writeHash(); return renderDetail(true); }
   const row = t.closest("[data-row]");
   if (row) {
     const id = row.dataset.row;
@@ -699,6 +707,73 @@ function tickCountdown() {
   pollProg.style.strokeDashoffset = POLL_C * (countdown / INTERVAL);
 }
 
+/* =========================================================
+ * 網址 hash：直接指向特定開票結果
+ *   #/mayor/臺南市
+ *   #/council-regional/臺北市/3      （第 3 選區）
+ *   #/council-plain/花蓮縣
+ *   #/village/桃園市/中壢區           （模擬模式）
+ *   #/referendum-r1/高雄市           （模擬模式）
+ * ========================================================= */
+const ALL_VIEWS = NAV.flatMap(n => n.views.map(v => v[0]));
+let applyingHash = false;
+
+function hashOfState() {
+  const parts = [VIEW.replace(":", "-")];
+  if (selected) {
+    parts.push(selected);
+    if (groupOf(VIEW) === "council" && councilIdx > 0) parts.push(String(councilIdx + 1));
+    if (groupOf(VIEW) === "village" && villageTown) parts.push(villageTown);
+  }
+  return "#/" + parts.map(encodeURIComponent).join("/");
+}
+
+function writeHash() {
+  if (applyingHash) return;
+  const h = hashOfState();
+  if (location.hash !== h) history.replaceState(null, "", h === "#/mayor" ? location.pathname + location.search : h);
+}
+
+function applyHash() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(s => {
+    try { return decodeURIComponent(s); } catch { return s; }
+  });
+  const view = (parts[0] ?? "mayor").replace("-", ":");
+  const county = parts[1] ? norm(parts[1]) : null;
+  applyingHash = true;
+  try {
+    if (ALL_VIEWS.includes(view)) setView(view);
+    const known = countyFeatures.some(f => f.properties.county === county);
+    if (known !== !!selected || (known && county !== selected)) select(known ? county : null);
+    if (known && parts[2]) {
+      if (groupOf(VIEW) === "council") {
+        const n = parseInt(parts[2], 10);
+        if (n >= 1) councilIdx = n - 1;
+      } else if (groupOf(VIEW) === "village") {
+        villageTown = parts[2];
+        drawTowns();
+      }
+      renderDetail(true);
+    }
+  } finally {
+    applyingHash = false;
+  }
+  writeHash(); // 正規化（例如「台」→「臺」、無效的選區）
+}
+
+async function copyLink(btn) {
+  const url = location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+    btn.textContent = "✓ 已複製";
+  } catch {
+    prompt("複製這個連結：", url);
+  }
+  setTimeout(() => (btn.textContent = "🔗 複製連結"), 1600);
+}
+
+window.addEventListener("hashchange", applyHash);
+
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (document.querySelector(".nav-group.open")) closeMenus();
@@ -714,6 +789,7 @@ updateNav();
 updateLegend();
 initMap().then(() => {
   renderAll();
+  applyHash();
   fetchResults();
   setInterval(tickCountdown, 1000);
 }).catch(err => {

@@ -194,8 +194,8 @@ body.selected .detail-inner { opacity: 1; transform: none; }
 .detail-head .crumb { font-size: 12px; color: var(--accent); letter-spacing: 1px; }
 .detail-head h2 { margin: 2px 0 0; font-size: 30px; }
 .detail-head .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
-.close-btn {
-  margin-left: auto; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+.head-actions { margin-left: auto; display: flex; gap: 8px; }
+.close-btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; white-space: nowrap;
 }
 .close-btn:hover { border-color: var(--muted); }
