@@ -395,3 +395,7 @@ body.selected .detail-inner { opacity: 1; transform: none; }
 }
 .page-footer b { color: var(--accent); margin-right: 8px; }
 .nav-btn:disabled { opacity: .45; cursor: default; }
+
+/* 開票結束：LIVE 改為「最終結果」 */
+.live.final { background: var(--panel-2); color: var(--accent); border: 1px solid var(--accent); }
+.live.final::before { display: none; }

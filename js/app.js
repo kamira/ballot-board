@@ -767,6 +767,7 @@ async function fetchResults() {
         } else {
           renderAll(false);
         }
+        if (allFinal()) markFinal();
       }
     } else {
       await new Promise(r => setTimeout(r, 400));
@@ -780,6 +781,24 @@ async function fetchResults() {
   } finally {
     $("#poll").classList.remove("fetching");
   }
+}
+
+let pollTimer = null;
+
+/** 所有選舉都開完票：停止輪詢，標示為最終結果 */
+function allFinal() {
+  const cs = Object.values(DATA ?? {}).flatMap(by => Object.values(by).flat());
+  return cs.length > 0 && cs.every(isDone);
+}
+
+function markFinal() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+  $("#poll-text").textContent = "開票已結束";
+  pollProg.style.strokeDashoffset = 0;
+  const live = $(".live");
+  live.textContent = "最終結果";
+  live.classList.add("final");
 }
 
 function tickCountdown() {
@@ -888,7 +907,7 @@ initMap().then(() => {
   renderAll();
   applyHash();
   fetchResults();
-  setInterval(tickCountdown, 1000);
+  pollTimer = setInterval(tickCountdown, 1000);
 }).catch(err => {
   const l = $("#loading");
   if (l) l.textContent = "地圖載入失敗：" + err.message;

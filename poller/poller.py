@@ -128,15 +128,18 @@ def parse_candidates(page: str) -> dict:
     upd = re.search(r"資料更新時間:\s*([\d/]+\s+[\d:]+)", t)
     cands = []
     for cells in table_rows(page):
-        if len(cells) < 6 or not cells[0].strip().isdigit():
+        # 開完票後中選會會在最前面加一欄 electmark（◎ 當選、● 婦女保障當選，未當選為空白）
+        off = 1 if len(cells) >= 7 and not cells[0].strip().isdigit() and cells[1].strip().isdigit() else 0
+        if len(cells) < 6 + off or not cells[off].strip().isdigit():
             continue
-        raw = " ".join(cells)
+        mark = cells[0] if off else " ".join(cells)
         cands.append({
-            "no": int(cells[0]),
-            "name": cells[1].replace("◎", "").replace("●", "").strip(),
-            "votes": num(cells[3]),
-            "party": cells[5],
-            "elected": "◎" in raw or "●" in raw,
+            "no": int(cells[off]),
+            "name": cells[off + 1].replace("◎", "").replace("●", "").strip(),
+            "votes": num(cells[off + 3]),
+            "party": cells[off + 5],
+            "elected": "◎" in mark or "●" in mark,
+            "womenQuota": "●" in mark,
         })
     return {
         "seats": int(seats.group(1)) if seats else 1,
